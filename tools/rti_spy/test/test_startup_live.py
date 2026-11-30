@@ -50,6 +50,14 @@ def _make_participant_or_skip(test_case: unittest.TestCase, domain_id: int, name
 
 
 class TestRtiSpyStartupLive(unittest.TestCase):
+    def test_invalid_timing_options_fail_before_discovery(self):
+        for flag, value in (("--scan-timeout", "inf"), ("--scan-timeout", "-1"),
+                            ("--interval", "nan"), ("--interval", "0")):
+            with self.subTest(flag=flag, value=value), patch.object(
+                    sys, "argv", ["rtispy", flag, value]), self.assertRaises(SystemExit) as exc:
+                rtispy.main()
+            self.assertEqual(exc.exception.code, 2)
+
     def setUp(self):
         _configure_rti_environment()
         rtispy.endpoints.clear()

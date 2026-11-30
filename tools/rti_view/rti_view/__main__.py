@@ -50,7 +50,7 @@ def main():
 
     if args.direct_view:
         from .subscriber import run_direct_view
-        run_direct_view(
+        return run_direct_view(
             domain_id=args.domain,
             topic_name=args.topic,
             field_path=args.field,
@@ -58,7 +58,6 @@ def main():
             history_seconds=args.history,
             timeout=args.timeout,
         )
-        return
 
     from .views.main_window import run_interactive
     run_interactive(
@@ -71,4 +70,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

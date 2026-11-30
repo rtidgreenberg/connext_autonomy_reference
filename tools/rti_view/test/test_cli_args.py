@@ -11,6 +11,7 @@
 """CLI argument tests for rti_view."""
 
 import os
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
@@ -24,6 +25,14 @@ import rti_view.__main__ as main_module
 
 
 class TestCliArgs(unittest.TestCase):
+    def test_missing_direct_view_topic_exits_unsuccessfully(self):
+        result = subprocess.run(
+            [sys.executable, "-m", "rti_view", "--direct-view", "-t", "MissingTopic",
+             "-f", "value", "--timeout", "0"], cwd=ROOT, capture_output=True,
+            text=True, timeout=15)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not discovered", result.stderr)
+
     def test_interactive_defaults(self):
         args = parse_args([])
 

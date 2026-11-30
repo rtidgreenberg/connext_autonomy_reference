@@ -16,6 +16,7 @@ import asyncio
 from collections import deque
 from dataclasses import dataclass
 import math
+import sys
 import time
 from typing import Callable, Deque, Iterable, Optional, Tuple
 
@@ -268,15 +269,15 @@ def run_direct_view(
 
         endpoint = await wait_for_topic(topic_name, timeout=timeout, participant=participant)
         if endpoint is None:
-            print(f"ERROR: Topic '{topic_name}' not discovered within {timeout}s on domain {domain_id}")
-            return
+            print(f"ERROR: Topic '{topic_name}' not discovered within {timeout}s on domain {domain_id}", file=sys.stderr)
+            return 1
         field = find_field(endpoint, field_path)
         if field is None:
-            print(f"ERROR: Field '{field_path}' was not found in topic '{topic_name}'")
-            return
+            print(f"ERROR: Field '{field_path}' was not found in topic '{topic_name}'", file=sys.stderr)
+            return 1
         if mode == "plot" and not field.plottable:
-            print(f"ERROR: Field '{field_path}' is not numeric and cannot be plotted")
-            return
+            print(f"ERROR: Field '{field_path}' is not numeric and cannot be plotted", file=sys.stderr)
+            return 1
 
         reader = create_matched_reader(participant, endpoint)
         if mode == "text":
@@ -286,5 +287,6 @@ def run_direct_view(
         else:
             from .views.plot_view import run_plot
             await run_plot(reader, field_path, topic_name, history_seconds)
+        return 0
 
-    asyncio.run(_run())
+    return asyncio.run(_run())

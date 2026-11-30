@@ -9,6 +9,7 @@
 # to use the software.
 import glob
 import os
+import math
 import sys
 import rti.connextdds as dds
 import time
@@ -1414,6 +1415,10 @@ def main():
   parser.add_argument("--no-domain-scan", action="store_true", help="Skip scanning for active domains before prompting")
   parser.add_argument("--theme", help="Initial Textual theme name (for example: textual-light)")
   args = parser.parse_args()
+  if not math.isfinite(args.scan_timeout) or args.scan_timeout < 0:
+    parser.error("--scan-timeout must be finite and nonnegative")
+  if not math.isfinite(args.interval) or args.interval <= 0:
+    parser.error("--interval must be finite and positive")
   if args.theme:
     available_themes = RTISPY(None).available_themes
     if args.theme not in available_themes:
