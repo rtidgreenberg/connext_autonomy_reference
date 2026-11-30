@@ -1,8 +1,46 @@
 # Connext Autonomy Reference
 
-Cross-language DDS system/application templates to accelerate development.
+Build and run C++ and Python examples that exchange data over RTI Connext DDS.
+For a complete client-to-service example with a built-in end-to-end check,
+start with the [maritime gRPC bridge](bridges/grpc-proto/README.md).
 
-## Prerequisites
+## Quick start: run the C++ I/O example on Linux
+
+On the **host**, install Docker with Compose and have a valid Connext license
+available. You do not need a host compiler or Connext installation for this path.
+
+```bash
+git clone --recurse-submodules https://github.com/rtidgreenberg/connext_autonomy_reference.git
+cd connext_autonomy_reference
+# If your license isn't at ~/rti_license.dat, export RTI_LICENSE_HOST_PATH first.
+./scripts/run_connext_container.sh
+```
+
+In the **container**, build just the example you are about to run. The source
+at `/workspace` is read-only; the build under `/tmp` lasts for this container session.
+
+```bash
+cd /workspace
+cmake -S . -B /tmp/connext-build
+cmake --build /tmp/connext-build --target example_io_app -j2
+/tmp/connext-build/apps/cxx11/example_io_app/example_io_app --domain 1
+```
+
+The app publishes a `Position` sample every half second and listens for `Button`
+and `Command` samples. Use a test domain, not a production domain. A second DDS
+application is needed to observe those samples. From a second host terminal
+in the repository root, run:
+
+```bash
+docker compose -f docker-compose.connext-7.7.yml run --rm connext \
+    rtiddsspy -domainId 1 -topicRegex Position -printSample
+```
+
+Look for a `Position` with latitude `37.7749` and longitude `-122.4194`.
+Press `Ctrl+C` in both terminals when finished.
+To build every configured C++ example, omit `--target example_io_app`.
+
+## Native installation (without Docker)
 
 - **RTI Connext DDS 7.7.0** [installed and licensed](https://community.rti.com/static/documentation/connext-dds/current/doc/manuals/connext_dds_professional/installation_guide/index.html) for C++ apps, DDS type support, and command-line services
 - **RTI Connext DDS Python API** for Python apps and Python GUI/tools. Launchers can install the public PyPI package with an RTI license file, or use an activated wheel from an RTI Connext installation.
@@ -11,44 +49,25 @@ Cross-language DDS system/application templates to accelerate development.
 - **CMake 3.12+** for build configuration
 - **Git submodules**: Clone with `--recurse-submodules` or run `git submodule update --init --recursive`
 
-## Quick Start
-
-1. **Clone with submodules:**
-   ```bash
-   git clone --recurse-submodules <repository-url>
-   cd connext_starter_kit
-   ```
-
-2. **Build and enter the supported container:**
-   ```bash
-   ./scripts/run_connext_container.sh
-   ```
-
-   Set `RTI_LICENSE_HOST_PATH` when the license is not at
-   `$HOME/rti_license.dat`. Arguments are passed into the container, for
-   example `./scripts/run_connext_container.sh bash`.
-
-3. **Or configure a native Connext installation:**
+1. **Configure your native Connext installation:**
    ```bash
    export NDDSHOME=/path/to/rti_connext_dds-7.7.0
    ```
 
-4. **Configure your target environment:**
+2. **Configure your target environment:**
    Source the helper script for your target architecture:
    ```bash
    source $NDDSHOME/resource/scripts/rtisetenv_x64Linux4gcc8.5.0.bash
    ```
    
-   The supported container workflow above provides the tested Ubuntu 24.04 environment.
-
-5. **Build the project:**
+3. **Build the project from the repository root:**
    ```bash
    mkdir -p build && cd build
    cmake ..
    cmake --build .
    ```
 
-5. **For Python apps and tools - select a Python API source:**
+4. **For Python apps and tools, select a Python API source:**
    ```bash
    # Public PyPI package: requires an RTI license file.
    export RTI_PYTHON_SOURCE=pypi
@@ -110,11 +129,13 @@ docker compose -f docker-compose.connext-7.7.yml run --rm connext \
    ./tools/rti_doctor/run_tests.sh unit'
 ```
 
-Use the same form for live tests, for example:
+Python test runners may create a repository-local virtual environment. For a
+fresh noninteractive run, choose the public package explicitly (or configure
+an activated wheel as described above). Run in a writable copy, for example:
 
 ```bash
-docker compose -f docker-compose.connext-7.7.yml run --rm connext \
-   ./tools/rti_doctor/run_tests.sh live
+docker compose -f docker-compose.connext-7.7.yml run --rm -e RTI_PYTHON_SOURCE=pypi connext \
+   bash -lc 'cp -a /workspace /tmp/ref && cd /tmp/ref && ./tools/rti_doctor/run_tests.sh live'
 ```
 
 ## Table of Contents - What Do You Want to Do?

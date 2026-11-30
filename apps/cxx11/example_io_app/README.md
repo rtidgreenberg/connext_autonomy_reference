@@ -40,19 +40,11 @@ All interfaces use `qos_profiles::ASSIGNER` profile for runtime XML-based QoS re
 
 ## Quick Start
 
+Follow the [container quickstart](../../../README.md#quick-start-run-the-c-io-example-on-linux)
+to build and run this app without modifying the source mount. Alternatively,
+from a writable native checkout with Connext configured, run:
+
 ```bash
-# Set environment
-export NDDSHOME=/path/to/rti_connext_dds-7.7.0
-source $NDDSHOME/resource/scripts/rtisetenv_<target>.bash
-
-# Build from top-level (builds DDS library and all apps)
-cd /path/to/connext_starter_kit
-mkdir -p build && cd build
-cmake ..
-cmake --build .
-
-# Run from top-level or use the run script
-cd ..
 ./apps/cxx11/example_io_app/run.sh
 ```
 
