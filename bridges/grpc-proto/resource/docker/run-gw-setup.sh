@@ -9,12 +9,25 @@ options=(--rm --build --user "$(id -u):$(id -g)" -w /gateway -v "$bridge:/gatewa
          -e HOME=/tmp -e GATEWAY_WORKSPACE=/gateway -e "GATEWAY_HOST_ROOT=$bridge")
 case "${1:-}" in
     -h|--help)
-        echo 'Usage: run-gw-setup.sh [--rebuild] [--shell | --run OUTPUT [--port PORT] | COMMAND [ARG...]]'
+        echo 'Usage: run-gw-setup.sh [--rebuild] [--demo | --shell | --run OUTPUT [--port PORT] | COMMAND [ARG...]]'
+        echo 'Use --demo for the self-contained maritime example; omit arguments for the setup wizard.'
         exit 0 ;;
     --rebuild) shift ;; # Compose checks build inputs on every launch.
 esac
 case "${1:-}" in
     '') set -- grpc-dds-gateway setup ;;
+    --demo)
+        [[ $# == 1 ]] || { echo 'Use --demo alone.' >&2; exit 1; }
+        license=${RTI_LICENSE_HOST_PATH:-${CONNEXT_SHARED_DIR:-$root/shared}/rti_license.dat}
+        [[ -f $license && -r $license ]] ||
+            { echo 'Set RTI_LICENSE_HOST_PATH to your readable Connext license file.' >&2; exit 1; }
+        set -- bash -ec '
+            out=/tmp/maritime-demo
+            grpc-dds-gateway generate --config examples/grpc/maritime-demo/gateway.xml --output "$out"
+            grpc-dds-gateway build --output "$out" --jobs 3
+            grpc-dds-gateway test --output "$out"
+            grpc-dds-gateway demo --output "$out"
+        ' ;;
     --shell) [[ $# == 1 ]] || { echo 'Use --shell alone.' >&2; exit 1; }; set -- bash ;;
     --run)
         [[ $# == 2 || ( $# == 4 && $3 == --port ) ]] || { echo 'Expected --run OUTPUT [--port PORT]' >&2; exit 1; }

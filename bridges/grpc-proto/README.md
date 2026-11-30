@@ -19,7 +19,21 @@ sensor or a running DDS application.
 first image build, and a valid Connext license. Review the
 [RTI license terms](https://www.rti.com/terms). If your license isn't already
 at `shared/rti_license.dat` in the repository, set `RTI_LICENSE_HOST_PATH` to
-its absolute path. From the repository root:
+its absolute path. From the repository root, run the complete example:
+
+```sh
+./bridges/grpc-proto/resource/docker/run-gw-setup.sh --demo
+```
+
+Look for **four `PASS` lines**: echo, upload, watch, and bidirectional exchange.
+This command generates, builds, tests, and runs the example in a disposable
+container; it leaves no generated project to clean up. Use `--demo` for this
+first run. The `run` command described below starts only the bridge, without peers.
+
+### Walk through generation and keep the result
+
+To see how Protobuf becomes DDS IDL or keep the bridge for your own client,
+run the same steps interactively. On the host, from the repository root:
 
 ```sh
 cd bridges/grpc-proto
