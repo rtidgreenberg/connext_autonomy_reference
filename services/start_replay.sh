@@ -39,7 +39,15 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 xml="$REPO_ROOT/dds/qos/replay_service.xml"
 qos_file="$REPO_ROOT/dds/qos/DDS_QOS_PROFILES.xml"
 
-config="xcdr"
+config=${1-xcdr}
+if (( $# > 2 )) || [[ $config != xcdr && $config != json ]] ||
+   [[ $# == 2 && ! $2 =~ ^[0-9]+$ ]]; then
+    echo "Usage: $0 [xcdr|json [domain_id]]" >&2
+    exit 2
+fi
+if (( $# == 2 )); then
+    export REPLAY_DOMAIN_ID="$2"
+fi
 
 ################################################################################
 #                                 VERBOSITY                                    #
@@ -75,4 +83,4 @@ CONFIG = $config
 
 
 # Run Replay Service
-$NDDSHOME/bin/rtireplayservice -cfgName $config -verbosity $verbosity  -cfgFile "$xml;$qos_file"
+exec "$NDDSHOME/bin/rtireplayservice" -cfgName "$config" -verbosity "$verbosity" -cfgFile "$xml;$qos_file"

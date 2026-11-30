@@ -22,13 +22,13 @@ Flow:
   3. SIGTERM the recorder, verify XCDR database files exist
   4. Run start_convert.sh csv to produce CSV output
   5. Verify CSV files exist and contain expected data
-  6. Start Replay Service via start_replay.sh
-  7. Subscribe on domain 1 and verify replayed samples arrive
+  6. Create a fresh Command reader before starting Replay Service
+  7. Verify the complete ordered sequence, from XCDR and converted JSON
 
 Prerequisites:
   - $NDDSHOME set (rtirecordingservice, rtireplayservice, rticonverter)
   - Centralized QoS profiles at dds/qos/DDS_QOS_PROFILES.xml
-    - Virtual environment with rti.connext == 7.6.0
+  - Virtual environment with rti.connext == 7.7.0
 
 Run standalone:
     cd services
@@ -39,12 +39,13 @@ Or as part of the suite (auto-skipped if prerequisites missing):
 """
 
 import csv
+from contextlib import contextmanager
 import glob
 import os
 import signal
-import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 
@@ -76,10 +77,6 @@ START_CONVERT_SH = os.path.join(SERVICES_DIR, "start_convert.sh")
 QOS_FILE = os.path.normpath(
     os.path.join(REPO_ROOT, "dds", "qos", "DDS_QOS_PROFILES.xml"))
 
-# Output directories (relative to services/ cwd)
-LOG_DIR_XCDR = os.path.join(SERVICES_DIR, "log_dir", "xcdr")
-CONVERTED_CSV_DIR = os.path.join(SERVICES_DIR, "converted", "csv")
-
 # Test domain — matches the defaults in recording/replay config XML
 TEST_DOMAIN_ID = 1
 
@@ -89,8 +86,7 @@ PUBLISHER_SAMPLES = 20
 PUBLISHER_INTERVAL = 0.5
 RECORDER_SETTLE_SEC = 3
 CONVERTER_TIMEOUT_SEC = 30
-REPLAY_STARTUP_SEC = 3
-REPLAY_TIMEOUT_SEC = 20
+REPLAY_TIMEOUT_SEC = 45
 SHUTDOWN_WAIT_SEC = 10
 DISCOVERY_WAIT_SEC = 10
 
@@ -120,6 +116,19 @@ def _skip_reason():
     return None
 
 
+def _command_type():
+    import rti.connextdds as dds
+
+    cmd_type = dds.StructType("example_types::Command")
+    cmd_type.add_member(dds.Member("command_id", dds.StringType(32),
+                                   is_key=True))
+    cmd_type.add_member(dds.Member("destination_id", dds.StringType(32)))
+    cmd_type.add_member(dds.Member("command_type", dds.Int32Type()))
+    cmd_type.add_member(dds.Member("message", dds.StringType(128)))
+    cmd_type.add_member(dds.Member("urgent", dds.Uint16Type()))
+    return cmd_type
+
+
 def _publish_command_samples(domain_id, num_samples, interval):
     """Publish DynamicData samples on the 'Command' topic.
 
@@ -134,14 +143,7 @@ def _publish_command_samples(domain_id, num_samples, interval):
 
     ensure_rti_license(NDDSHOME)
 
-    # Build a type matching the Command struct from ExampleTypes.idl
-    cmd_type = dds.StructType("example_types::Command")
-    cmd_type.add_member(dds.Member("command_id", dds.StringType(32),
-                                   is_key=True))
-    cmd_type.add_member(dds.Member("destination_id", dds.StringType(32)))
-    cmd_type.add_member(dds.Member("command_type", dds.Int32Type()))
-    cmd_type.add_member(dds.Member("message", dds.StringType(128)))
-    cmd_type.add_member(dds.Member("urgent", dds.Uint16Type()))
+    cmd_type = _command_type()
 
     qos = dds.DomainParticipantQos()
     participant = dds.DomainParticipant(domain_id, qos)
@@ -182,112 +184,70 @@ def _publish_command_samples(domain_id, num_samples, interval):
     participant.close()
 
 
-def _kill_process(proc, label="process"):
-    """Send SIGTERM, wait, SIGKILL if needed."""
-    if proc and proc.poll() is None:
-        print(f"[Services E2E] Sending SIGTERM to {label}...")
+@contextmanager
+def _service(command, cwd, env):
+    # The shell and RTI binary share this new group, not the test runner's.
+    proc = subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True)
+    try:
+        yield proc
+    finally:
         try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+            os.killpg(proc.pid, signal.SIGTERM)
+            deadline = time.monotonic() + SHUTDOWN_WAIT_SEC
+            while time.monotonic() < deadline:
+                proc.poll()  # Reap the launcher; its child may still be flushing.
+                os.killpg(proc.pid, 0)
+                time.sleep(0.1)
+            os.killpg(proc.pid, signal.SIGKILL)
         except ProcessLookupError:
-            return
-        try:
-            proc.wait(timeout=SHUTDOWN_WAIT_SEC)
-        except subprocess.TimeoutExpired:
-            print(f"[Services E2E] Force-killing {label}...")
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-            proc.wait(timeout=5)
-        print(f"[Services E2E] {label} stopped (rc={proc.returncode})")
+            pass  # The group has exited.
+        proc.wait(timeout=5)
 
 
 @unittest.skipIf(_skip_reason(), _skip_reason() or "")
 class TestE2EServices(unittest.TestCase):
-    """
-    End-to-end test: Record → Convert to CSV → Replay.
-
-    Tests use alphabetical ordering so they execute in the correct
-    pipeline order (record first, convert second, replay third).
-    """
-
-    _recorder_proc = None
-    _spawned_procs = []  # track all processes we start
-
-    @classmethod
-    def setUpClass(cls):
-        """Clean previous test outputs."""
-        cls._spawned_procs = []
-        for d in [os.path.join(SERVICES_DIR, "log_dir"),
-                  os.path.join(SERVICES_DIR, "converted")]:
-            if os.path.isdir(d):
-                shutil.rmtree(d)
-                print(f"\n[Services E2E] Cleaned: {d}")
-
-    @classmethod
-    def tearDownClass(cls):
-        """Ensure all spawned service processes are stopped."""
-        for proc, label in cls._spawned_procs:
-            _kill_process(proc, label)
+    def test_record_convert_replay(self):
+        with tempfile.TemporaryDirectory(prefix="connext-services-") as self.work_dir:
+            self.xcdr_dir = os.path.join(self.work_dir, "log_dir", "xcdr")
+            self.csv_dir = os.path.join(self.work_dir, "converted", "csv")
+            self.env = os.environ.copy()
+            self.env.update(NDDSHOME=NDDSHOME, RTI_LICENSE_FILE=RTI_LICENSE_FILE)
+            self._record()
+            self._verify_recording()
+            self._convert("csv")
+            self._verify_csv_output()
+            self._replay()
 
     # ==================================================================
     # 1. Record
     # ==================================================================
 
-    def test_1_start_record(self):
+    def _record(self):
         """start_record.sh launches Recording Service and records data."""
-        env = os.environ.copy()
-        env["NDDSHOME"] = NDDSHOME
-        if RTI_LICENSE_FILE:
-            env["RTI_LICENSE_FILE"] = RTI_LICENSE_FILE
+        with _service(["bash", START_RECORD_SH, "deploy"], self.work_dir, self.env) as proc:
+            time.sleep(RECORDER_STARTUP_SEC)
+            self.assertIsNone(proc.poll(), f"Recording Service exited (rc={proc.returncode})")
+            _publish_command_samples(TEST_DOMAIN_ID, PUBLISHER_SAMPLES, PUBLISHER_INTERVAL)
+            time.sleep(RECORDER_SETTLE_SEC)
 
-        proc = subprocess.Popen(
-            ["bash", START_RECORD_SH, "deploy"],
-            cwd=SERVICES_DIR,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            preexec_fn=os.setsid,
-        )
-        self.__class__._recorder_proc = proc
-        self.__class__._spawned_procs.append((proc, "Recording Service"))
-
-        print(f"[Services E2E] Recording Service started "
-              f"(pid={proc.pid}), waiting {RECORDER_STARTUP_SEC}s...")
-        time.sleep(RECORDER_STARTUP_SEC)
-
-        self.assertIsNone(
-            proc.poll(),
-            f"Recording Service exited prematurely "
-            f"(rc={proc.returncode})")
-
-        # Publish data on domain 1 (the default DOMAIN_ID in config)
-        _publish_command_samples(
-            TEST_DOMAIN_ID, PUBLISHER_SAMPLES, PUBLISHER_INTERVAL)
-
-        # Let recorder flush
-        time.sleep(RECORDER_SETTLE_SEC)
-
-    def test_2_stop_record_verify_db(self):
-        """Stop Recording Service and verify XCDR database files exist."""
-        proc = self.__class__._recorder_proc
-        self.assertIsNotNone(proc, "Recorder was not started")
-
-        _kill_process(proc, "Recording Service")
+    def _verify_recording(self):
 
         # Verify XCDR recording directory was created
         self.assertTrue(
-            os.path.isdir(LOG_DIR_XCDR),
-            f"XCDR log directory not found: {LOG_DIR_XCDR}")
+            os.path.isdir(self.xcdr_dir),
+            f"XCDR log directory not found: {self.xcdr_dir}")
 
         # Find .dat files (XCDR database files)
-        dat_files = glob.glob(os.path.join(LOG_DIR_XCDR, "*.dat"))
+        dat_files = glob.glob(os.path.join(self.xcdr_dir, "*.dat"))
         self.assertGreater(
             len(dat_files), 0,
-            f"No .dat files found in {LOG_DIR_XCDR}")
+            f"No .dat files found in {self.xcdr_dir}")
 
         # Find metadata.db
-        metadata_db = os.path.join(LOG_DIR_XCDR, "metadata.db")
+        metadata_db = os.path.join(self.xcdr_dir, "metadata.db")
         self.assertTrue(
             os.path.isfile(metadata_db),
-            f"metadata.db not found in {LOG_DIR_XCDR}")
+            f"metadata.db not found in {self.xcdr_dir}")
 
         print(f"[Services E2E] Recording verified: "
               f"{len(dat_files)} .dat file(s), metadata.db present")
@@ -303,59 +263,31 @@ class TestE2EServices(unittest.TestCase):
     # 2. Convert to CSV
     # ==================================================================
 
-    def test_3_convert_to_csv(self):
-        """start_convert.sh csv converts XCDR recording to CSV files."""
-        # Verify input data exists first
-        self.assertTrue(
-            os.path.isdir(LOG_DIR_XCDR),
-            f"No XCDR recording to convert: {LOG_DIR_XCDR}")
+    def _convert(self, output_format):
+        os.makedirs(os.path.join(self.work_dir, "converted", output_format))
+        with _service(["bash", START_CONVERT_SH, output_format], self.work_dir, self.env) as proc:
+            self.assertEqual(proc.wait(timeout=CONVERTER_TIMEOUT_SEC), 0,
+                             f"Conversion to {output_format} failed")
 
-        # Pre-create output directories — the converter cannot create
-        # nested parent directories on its own.
-        os.makedirs(CONVERTED_CSV_DIR, exist_ok=True)
-
-        env = os.environ.copy()
-        env["NDDSHOME"] = NDDSHOME
-        if RTI_LICENSE_FILE:
-            env["RTI_LICENSE_FILE"] = RTI_LICENSE_FILE
-
-        result = subprocess.run(
-            ["bash", START_CONVERT_SH, "csv"],
-            cwd=SERVICES_DIR,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=CONVERTER_TIMEOUT_SEC,
-        )
-
-        print(f"[Services E2E] Converter stdout:\n{result.stdout[-500:]}")
-        if result.stderr:
-            print(f"[Services E2E] Converter stderr:\n{result.stderr[-300:]}")
-
-        self.assertEqual(
-            result.returncode, 0,
-            f"Converter failed (rc={result.returncode}): "
-            f"{result.stderr[-300:]}")
-
-    def test_4_verify_csv_output(self):
+    def _verify_csv_output(self):
         """Verify CSV output files exist and contain expected data."""
         self.assertTrue(
-            os.path.isdir(CONVERTED_CSV_DIR),
-            f"CSV output directory not found: {CONVERTED_CSV_DIR}")
+            os.path.isdir(self.csv_dir),
+            f"CSV output directory not found: {self.csv_dir}")
 
         # Find all CSV files (converter creates one per topic)
         csv_files = glob.glob(
-            os.path.join(CONVERTED_CSV_DIR, "**", "*.csv"), recursive=True)
+            os.path.join(self.csv_dir, "**", "*.csv"), recursive=True)
 
         self.assertGreater(
             len(csv_files), 0,
-            f"No CSV files found in {CONVERTED_CSV_DIR}")
+            f"No CSV files found in {self.csv_dir}")
 
         print(f"[Services E2E] Found {len(csv_files)} CSV file(s):")
 
         found_command_csv = False
         for csv_path in csv_files:
-            rel = os.path.relpath(csv_path, SERVICES_DIR)
+            rel = os.path.relpath(csv_path, self.work_dir)
             size = os.path.getsize(csv_path)
             print(f"  {rel}: {size} bytes")
 
@@ -412,147 +344,45 @@ class TestE2EServices(unittest.TestCase):
     # 3. Replay
     # ==================================================================
 
-    def test_5_replay(self):
+    def _replay(self):
         """start_replay.sh replays recorded data back onto DDS."""
-        # Verify input data exists
-        self.assertTrue(
-            os.path.isdir(LOG_DIR_XCDR),
-            f"No XCDR recording to replay: {LOG_DIR_XCDR}")
+        self._verify_replay([], TEST_DOMAIN_ID, self.env)
 
-        env = os.environ.copy()
-        env["NDDSHOME"] = NDDSHOME
-        if RTI_LICENSE_FILE:
-            env["RTI_LICENSE_FILE"] = RTI_LICENSE_FILE
+        self._convert("json")
+        env = self.env.copy()
+        # Neither ignoring the explicit domain nor falling back to XCDR should pass.
+        env["REPLAY_DOMAIN_ID"] = str(TEST_DOMAIN_ID + 1)
+        env["REPLAY_XCDR_DATABASE_DIR"] = "unused-xcdr-directory"
+        self._verify_replay(["json", str(TEST_DOMAIN_ID)], TEST_DOMAIN_ID, env)
 
-        # Replay has enable_looping=false, so it exits when done.
-        # The xcdr config reads from log_dir/xcdr
-        proc = subprocess.Popen(
-            ["bash", START_REPLAY_SH],
-            cwd=SERVICES_DIR,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            preexec_fn=os.setsid,
-        )
+    def _verify_replay(self, args, domain, env):
+        import rti.connextdds as dds
 
-        self.__class__._spawned_procs.append((proc, "Replay Service"))
-
-        print(f"[Services E2E] Replay Service started (pid={proc.pid})")
-
-        try:
-            # Wait for replay to complete (looping=false means it exits)
-            rc = proc.wait(timeout=REPLAY_TIMEOUT_SEC)
-            stdout = proc.stdout.read().decode(errors="replace")
-
-            print(f"[Services E2E] Replay Service exited (rc={rc})")
-            if stdout:
-                # Print last 500 chars of output
-                print(f"[Services E2E] Replay output (tail):\n"
-                      f"{stdout[-500:]}")
-
-            self.assertEqual(rc, 0,
-                             f"Replay Service failed (rc={rc}): "
-                             f"{stdout[-300:]}")
-
-        except subprocess.TimeoutExpired:
-            # If replay hasn't exited, it ran long enough — kill it
-            _kill_process(proc, "Replay Service")
-            print("[Services E2E] Replay ran for full timeout period "
-                  "(no data to replay or slow). Treating as success.")
-
-    # ==================================================================
-    # 4. Cleanup verification
-    # ==================================================================
-
-    def test_6_cleanup(self):
-        """Clean up test outputs (log_dir, converted)."""
-        for d in [os.path.join(SERVICES_DIR, "log_dir"),
-                  os.path.join(SERVICES_DIR, "converted")]:
-            if os.path.isdir(d):
-                shutil.rmtree(d)
-                print(f"[Services E2E] Cleaned: {d}")
-
-        self.assertFalse(
-            os.path.isdir(os.path.join(SERVICES_DIR, "log_dir")))
-        self.assertFalse(
-            os.path.isdir(os.path.join(SERVICES_DIR, "converted")))
-        print("[Services E2E] Cleanup complete")
-
-    def test_7_no_orphan_processes(self):
-        """Verify no RTI service processes are still running."""
-        # Kill any tracked processes that are still alive
-        for proc, label in self.__class__._spawned_procs:
-            if proc.poll() is None:
-                print(f"[Services E2E] Killing leftover {label} "
-                      f"(pid={proc.pid})")
-                _kill_process(proc, label)
-
-        # Grace period — child binaries (e.g. rtireplayservice) may
-        # outlive their bash wrappers briefly after SIGTERM.
-        time.sleep(3)
-
-        # Check for orphaned RTI service processes.
-        # Use pgrep -x (exact name) to avoid matching grep/pgrep itself
-        # or unrelated processes whose arguments contain the name.
-        service_binaries = [
-            "rtirecordingservice",
-            "rtireplayservice",
-            "rticonverter",
-        ]
-        orphans = self._find_service_processes(service_binaries)
-
-        if orphans:
-            # First pass: SIGTERM + wait, then recheck
-            for name, pids in orphans:
-                for pid in pids:
-                    try:
-                        os.kill(int(pid), signal.SIGTERM)
-                        print(f"[Services E2E] Sent SIGTERM to orphan "
-                              f"{name} (pid={pid})")
-                    except (ProcessLookupError, ValueError):
-                        pass
-
-            time.sleep(SHUTDOWN_WAIT_SEC)
-            orphans = self._find_service_processes(service_binaries)
-
-        if orphans:
-            # Second pass: SIGKILL any survivors
-            for name, pids in orphans:
-                for pid in pids:
-                    try:
-                        os.kill(int(pid), signal.SIGKILL)
-                        print(f"[Services E2E] Sent SIGKILL to orphan "
-                              f"{name} (pid={pid})")
-                    except (ProcessLookupError, ValueError):
-                        pass
-
-            time.sleep(2)
-            orphans = self._find_service_processes(service_binaries)
-
-        if orphans:
-            self.fail(
-                f"Orphaned RTI service processes persist after "
-                f"SIGTERM+SIGKILL: {orphans}")
-
-        print("[Services E2E] No orphan service processes found")
-
-    @staticmethod
-    def _find_service_processes(service_binaries):
-        """Return list of (name, [pid, ...]) for running service binaries."""
-        orphans = []
-        for name in service_binaries:
-            try:
-                result = subprocess.run(
-                    ["pgrep", "-x", name],
-                    capture_output=True, text=True, timeout=5)
-                if result.returncode == 0:
-                    pids = [p for p in result.stdout.strip().splitlines()
-                            if p]
-                    if pids:
-                        orphans.append((name, pids))
-            except (subprocess.TimeoutExpired, FileNotFoundError):
-                pass
-        return orphans
+        expected = [(f"cmd_{i:03d}", "test_dest", i % 5,
+                     f"E2E test command {i}", i) for i in range(PUBLISHER_SAMPLES)]
+        fields = ("command_id", "destination_id", "command_type", "message", "urgent")
+        received = []
+        with dds.DomainParticipant(domain) as participant:
+            topic = dds.DynamicData.Topic(participant, "Command", _command_type())
+            qos = dds.DataReaderQos()
+            # Request retained samples in case discovery finishes after playback starts.
+            qos.durability = dds.Durability.transient_local
+            qos.reliability = dds.Reliability.reliable()
+            reader = dds.DynamicData.DataReader(participant.implicit_subscriber, topic, qos)
+            with _service(["bash", START_REPLAY_SH, *args], self.work_dir, env) as proc:
+                deadline = time.monotonic() + REPLAY_TIMEOUT_SEC
+                while True:
+                    exited = proc.poll() is not None
+                    for data in reader.take_data():
+                        received.append(tuple(data[field] for field in fields))
+                    if exited:
+                        break
+                    if time.monotonic() >= deadline:
+                        self.fail(f"Replay on domain {domain} timed out after "
+                                  f"{len(received)} of {len(expected)} commands")
+                    time.sleep(0.05)
+                self.assertEqual(proc.returncode, 0, f"Replay failed on domain {domain}")
+                self.assertEqual(received, expected, f"Incorrect replay on domain {domain}")
 
 
 # ===================================================================

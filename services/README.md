@@ -191,11 +191,25 @@ cd services
 
 **Configuration File**: `dds/qos/replay_service.xml` (uses `xcdr` configuration)
 
-**Running**:
+**Verify delivery**: Stop the original publisher and Recording Service first.
+For a recording containing `Command`, start DDS Spy on the replay domain in
+one terminal:
+
+```bash
+rtiddsspy -domainId 1 -topicRegex Command -printSample -useFirstPublicationQos
+```
+
+In another terminal, launch replay:
+
 ```bash
 cd services
 ./start_replay.sh
 ```
+
+Compare the printed sample IDs and values with what you published. The Spy
+option uses the replay writer's reliability and durability, so it can receive
+retained samples if discovery finishes after playback starts. Without it, the
+first sample can be missed. Stop Spy with Ctrl+C when finished.
 
 **Playback Options**: Edit `dds/qos/replay_service.xml` to configure:
 - Playback rate (speed multiplier)
@@ -225,7 +239,7 @@ cd services
 # First, ensure you have converted data
 ./start_convert.sh json
 
-# Then replay the JSON data
+# Use the domain stored in the recording. This argument does not remap domains.
 ./start_replay.sh json 1
 ```
 
@@ -236,7 +250,7 @@ End-to-end tests for the services start scripts live in `test/`:
 ```bash
 cd services
 
-# Run services E2E tests (7 tests: record → convert CSV → replay)
+# Run the services E2E pipeline (record → convert → replay)
 python3 test/run_all_tests.py -v
 
 # Run a specific test standalone
