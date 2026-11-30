@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Verify that the compiled bridge matches the generated files, then run it.
+set -euo pipefail
+cd "$(dirname "$0")"
+if [[ ! -f build/gateway_build.sha256 ]] || \
+        ! sha256sum --status --check build/gateway_build.sha256; then
+    echo 'Gateway build is missing or stale; rebuild with grpc-dds-gateway build.' >&2
+    exit 1
+fi
+export LD_LIBRARY_PATH="$PWD/build:${LD_LIBRARY_PATH:-}"
+config=gateway.xml
+if [[ $# -gt 0 && "$1" != -* ]]; then
+    config="$1"
+    shift
+fi
+exec ./build/grpc_dds_bridge --config "$config" "$@"

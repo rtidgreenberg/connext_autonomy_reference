@@ -1,0 +1,328 @@
+// Generated standalone gRPC server that forwards RPC calls to Connext DDS.
+#include "runtime.hpp"
+#include <map>
+#include <cstdlib>
+
+{% for service in services %}
+class Service_{{ service|replace(".", "_") }} final : public {{ proto(service) }}::Service {
+    Runtime& runtime_;
+{% for method in methods if method.service == service and method.client_streaming %}
+    dds::pub::DataWriter<{{ dds(method.request) }}> writer_{{ method.name }}_;
+{% endfor %}
+public:
+    explicit Service_{{ service|replace(".", "_") }}(Runtime& runtime) : runtime_(runtime)
+{% for method in methods if method.service == service and method.client_streaming %}
+        , writer_{{ method.name }}_(runtime.writer<{{ dds(method.request) }}>({{ method.input_topic|cpp }}))
+{% endfor %}
+    {}
+{% for method in methods if method.service == service %}
+{% if method.kind == "unary" %}
+    // Unary RPC: forward one request to a DDS-RPC service and return its reply.
+    grpc::Status {{ method.name }}(grpc::ServerContext* context,
+        const {{ proto(method.request) }}* input, {{ proto(method.response) }}* output) override
+    {
+        return runtime_.call(context, [&](const std::shared_ptr<CallGuard>& lease) {
+            const auto deadline = std::min(context->deadline(),
+                std::chrono::system_clock::now() + std::chrono::milliseconds(runtime_.timeout_ms));
+            const auto remaining = std::max<int64_t>(1, std::chrono::duration_cast<
+                std::chrono::milliseconds>(deadline - std::chrono::system_clock::now()).count());
+            auto request = to_dds(*input);
+            auto cancelled = std::make_shared<std::atomic<bool>>(false);
+            auto participant = runtime_.participant;
+            // Keep the call slot until the DDS worker exits, even if gRPC stops waiting.
+            auto result = runtime_.submit([participant, request, deadline, remaining,
+                                           cancelled, lease]() mutable {
+                dds::rpc::ClientParams params(participant);
+                params.service_name({{ method.service_name|cpp }});
+                params.function_call_max_wait(dds::core::Duration::from_millisecs(remaining));
+                {{ method.interface }}Client client(params);
+                while (!client.wait_for_service(dds::core::Duration::from_millisecs(20))) {
+                    if (*cancelled || std::chrono::system_clock::now() >= deadline)
+                        throw dds::core::TimeoutError("DDS-RPC service discovery interrupted");
+                }
+                if (*cancelled || std::chrono::system_clock::now() >= deadline)
+                    throw dds::core::TimeoutError("DDS-RPC cancelled before dispatch");
+                return client.{{ method.name }}(request);
+            });
+            while (result.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready) {
+                if (runtime_.cancelled(context) || std::chrono::system_clock::now() >= deadline) {
+                    *cancelled = true;
+                    return grpc::Status(runtime_.cancelled(context) ? grpc::StatusCode::CANCELLED
+                        : grpc::StatusCode::DEADLINE_EXCEEDED, "DDS-RPC wait interrupted");
+                }
+            }
+            *output = to_proto(result.get());
+            return grpc::Status::OK;
+        });
+    }
+{% elif method.kind == "client_stream" %}
+    // Client-streaming RPC: write each incoming message to DDS and wait for acknowledgments.
+    grpc::Status {{ method.name }}(grpc::ServerContext* context,
+        grpc::ServerReader<{{ proto(method.request) }}>* stream,
+        {{ proto(method.response) }}*) override
+    {
+        return runtime_.call(context, [&](const std::shared_ptr<CallGuard>&) {
+            auto writer = writer_{{ method.name }}_;
+            {{ proto(method.request) }} input;
+            while (!runtime_.cancelled(context) && stream->Read(&input)) {
+                writer.write(to_dds(input));
+            }
+            if (runtime_.cancelled(context))
+                return grpc::Status(grpc::StatusCode::CANCELLED, "Stream cancelled");
+            writer.wait_for_acknowledgments(dds::core::Duration::from_millisecs(runtime_.timeout_ms));
+            return grpc::Status::OK;
+        });
+    }
+{% elif method.kind == "server_stream" %}
+    // Server-streaming RPC: subscribe to the DDS output topic (optionally filtered) and stream updates.
+    grpc::Status {{ method.name }}(grpc::ServerContext* context,
+        const {{ proto(method.request) }}* input,
+        grpc::ServerWriter<{{ proto(method.response) }}>* stream) override
+    {
+        return runtime_.call(context, [&](const std::shared_ptr<CallGuard>&) {
+            (void)to_dds(*input);
+{% if method.filter_field %}
+            const auto selected = input->{{ method.filter_field }}();
+            auto subscription = runtime_.subscription<{{ dds(method.response) }}>(
+                {{ method.output_topic|cpp }}, {{ method.filter_field|cpp }}, filter_parameter(selected),
+                [selected](const {{ dds(method.response) }}& value) {
+                    return value.{{ method.filter_field }} == selected;
+                });
+{% else %}
+            auto subscription = runtime_.subscription<{{ dds(method.response) }}>({{ method.output_topic|cpp }});
+{% endif %}
+            while (!runtime_.cancelled(context)) {
+                if (!subscription->forward([&](const {{ dds(method.response) }}& sample) {
+                        const auto output = to_proto(sample);
+                        return stream->Write(output);
+                    }))
+                    return grpc::Status(grpc::StatusCode::CANCELLED, "Client closed stream");
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            return grpc::Status(grpc::StatusCode::CANCELLED, "Stream cancelled");
+        });
+    }
+{% else %}
+    // Bidirectional RPC: read initial filter/message, then stream DDS updates while writing new requests.
+    grpc::Status {{ method.name }}(grpc::ServerContext* context,
+        grpc::ServerReaderWriter<{{ proto(method.response) }}, {{ proto(method.request) }}>* stream) override
+    {
+        return runtime_.call(context, [&](const std::shared_ptr<CallGuard>&) {
+            auto writer = writer_{{ method.name }}_;
+            {{ proto(method.request) }} first;
+            if (!stream->Read(&first))
+                return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "Bidi stream requires an initial message");
+            auto initial = to_dds(first);
+{% if method.filter_field %}
+            const auto selected = first.{{ method.filter_field }}();
+            auto subscription = runtime_.subscription<{{ dds(method.response) }}>(
+                {{ method.output_topic|cpp }}, {{ method.filter_field|cpp }}, filter_parameter(selected),
+                [selected](const {{ dds(method.response) }}& value) {
+                    return value.{{ method.filter_field }} == selected;
+                });
+{% else %}
+            auto subscription = runtime_.subscription<{{ dds(method.response) }}>({{ method.output_topic|cpp }});
+{% endif %}
+            writer.write(initial);
+            std::atomic<bool> finished{false};
+            std::exception_ptr failure;
+            std::thread outgoing([&] {
+                try {
+                    while (!finished && !runtime_.cancelled(context)) {
+                        if (!subscription->forward([&](const {{ dds(method.response) }}& sample) {
+                                const auto output = to_proto(sample);
+                                return stream->Write(output);
+                            })) {
+                            finished = true;
+                            context->TryCancel();
+                            break;
+                        }
+                        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                    }
+                } catch (...) {
+                    failure = std::current_exception();
+                    finished = true;
+                    context->TryCancel();
+                }
+            });
+            try {
+                {{ proto(method.request) }} input;
+                while (!finished && !runtime_.cancelled(context) && stream->Read(&input)) {
+                    auto request = to_dds(input);
+{% if method.filter_field %}
+                    const auto selected = input.{{ method.filter_field }}();
+                    subscription->update(filter_parameter(selected),
+                        [selected](const {{ dds(method.response) }}& value) {
+                            return value.{{ method.filter_field }} == selected;
+                        });
+{% endif %}
+                    writer.write(request);
+                }
+                // Client half-close does not terminate the independent response flow.
+                outgoing.join();
+            } catch (...) {
+                finished = true;
+                context->TryCancel();
+                outgoing.join();
+                throw;
+            }
+            if (failure) std::rethrow_exception(failure);
+            return grpc::Status(grpc::StatusCode::CANCELLED, "Stream cancelled");
+        });
+    }
+{% endif %}
+{% endfor %}
+};
+{% endfor %}
+
+using PropertySet = std::map<std::string, std::string>;
+
+std::string setting(const PropertySet& properties, const std::string& key) {
+    const auto item = properties.find(key);
+    if (item == properties.end()) throw std::invalid_argument("Missing runtime property: " + key);
+    return item->second;
+}
+
+int number(const PropertySet& properties, const std::string& key, int low, int high) {
+    const auto text = setting(properties, key);
+    require(!text.empty() && text.find_first_not_of("0123456789") == std::string::npos,
+            "Runtime numeric property must contain only digits");
+    const auto value = std::stoll(text);
+    require(value >= low && value <= high, "Runtime numeric property out of range");
+    return static_cast<int>(value);
+}
+
+// Owns the shared Runtime, generated gRPC services, and the gRPC server lifecycle.
+class Gateway {
+    Runtime runtime_;
+{% for service in services %}
+    Service_{{ service|replace(".", "_") }} service_{{ loop.index }};
+{% endfor %}
+    std::unique_ptr<grpc::Server> server_;
+public:
+    Gateway(const PropertySet& properties, const dds::core::QosProvider& provider)
+        : runtime_(number(properties, "domain_id", 0, 232),
+                   setting(properties, "reader_qos"), setting(properties, "writer_qos"),
+                   number(properties, "rpc_timeout_ms", 1, 1200000),
+                   number(properties, "max_calls", 1, 1024),
+                   provider)
+{% for service in services %}
+        , service_{{ loop.index }}(runtime_)
+{% endfor %}
+    {
+        for (const auto& property : properties) {
+            const std::vector<std::string> names = {"domain_id", "reader_qos", "writer_qos",
+                "rpc_timeout_ms", "max_calls", "listen_address"};
+            require(std::find(names.begin(), names.end(), property.first) != names.end(),
+                    "Unknown generated gateway runtime property");
+        }
+        for (const auto& property : properties)
+            require(property.second.find("$(") == std::string::npos,
+                    "Unresolved configuration variable in runtime property");
+        require(!setting(properties, "listen_address").empty(), "Listener must not be empty");
+        // Validate profiles even when a selected method does not immediately create an endpoint.
+        runtime_.qos.datareader_qos(runtime_.reader_profile);
+        runtime_.qos.datawriter_qos(runtime_.writer_profile);
+        grpc::ServerBuilder builder;
+        builder.SetMaxReceiveMessageSize(4 * 1024 * 1024);
+        builder.AddChannelArgument(GRPC_ARG_ALLOW_REUSEPORT, 0);
+        int port = 0;
+        const auto address = setting(properties, "listen_address");
+        builder.AddListeningPort(address, grpc::InsecureServerCredentials(), &port);
+{% for service in services %}
+        builder.RegisterService(&service_{{ loop.index }});
+{% endfor %}
+        server_ = builder.BuildAndStart();
+        if (!server_ || !port) throw std::runtime_error("Cannot listen at " + address);
+        std::cout << "GATEWAY_READY address=" << address << " port=" << port
+                  << " domain=" << setting(properties, "domain_id")
+                  << " rpc_timeout_ms=" << setting(properties, "rpc_timeout_ms") << std::endl;
+    }
+    ~Gateway() {
+        runtime_.stopping = true;
+        server_->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
+        server_->Wait();
+    }
+};
+
+namespace {
+volatile std::sig_atomic_t stop_requested = 0;
+
+void request_stop(int) {
+    stop_requested = 1;
+}
+}
+
+// Parse CLI options (-D overrides, --config, --qos-file, --profile), load QoS/settings, and run until SIGINT/SIGTERM.
+int main(int argc, char** argv) {
+    try {
+        std::string config = "gateway.xml";
+        std::string qos_file;
+        std::string profile = "GrpcBridgeRuntime::{{ model.config.name }}";
+        PropertySet overrides;
+        std::vector<std::string> options;
+        for (int i = 1; i < argc; ++i) {
+            const std::string option(argv[i]);
+            if (option == "--help" || option == "-h") {
+                std::cout << "Usage: grpc_dds_bridge [--config FILE] [--qos-file FILE] "
+                             "[--profile LIBRARY::PROFILE] [-DNAME=value ...]" << std::endl;
+                return 0;
+            }
+            if (option.compare(0, 2, "-D") == 0) {
+                const auto equals = option.find('=', 2);
+                require(equals != std::string::npos, "Expected -DNAME=value");
+                const auto name = option.substr(2, equals - 2);
+                require(!name.empty() && name.find_first_not_of(
+                    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") == std::string::npos
+                    && name.find_first_of("0123456789") != 0, "Invalid -D variable name");
+                require(overrides.emplace(name, option.substr(equals + 1)).second,
+                        "Duplicate -D variable definition");
+            } else {
+                require(option == "--config" || option == "--qos-file" || option == "--profile",
+                        "Unknown option; use --help");
+                require(std::find(options.begin(), options.end(), option) == options.end(),
+                        "Duplicate command-line option");
+                options.push_back(option);
+                require(i + 1 < argc, "Missing option value");
+                const std::string value(argv[++i]);
+                require(!value.empty() && value[0] != '-', "Missing option value");
+                if (option == "--config") config = value;
+                else if (option == "--qos-file") qos_file = value;
+                else profile = value;
+            }
+        }
+        for (const auto& entry : overrides) {
+#ifdef _WIN32
+            const auto result = _putenv_s(entry.first.c_str(), entry.second.c_str());
+#else
+            const auto result = setenv(entry.first.c_str(), entry.second.c_str(), 1);
+#endif
+            if (result != 0)
+                throw std::runtime_error("Cannot set configuration variable: " + entry.first);
+        }
+        rti::core::QosProviderParams params;
+        std::vector<std::string> urls{config};
+        if (!qos_file.empty()) urls.push_back(qos_file);
+        params.url_profile(urls);
+        params.ignore_user_profile(true);
+        params.ignore_resource_profile(true);
+        params.ignore_environment_profile(false);
+        auto provider = rti::core::create_qos_provider_ex(params);
+        const auto settings = provider.participant_qos(profile)
+            .policy<rti::core::policy::Property>().get_all();
+        PropertySet properties;
+        for (const auto& entry : settings) {
+            if (entry.first.compare(0, 8, "gateway.") == 0)
+                properties.emplace(entry.first.substr(8), entry.second);
+        }
+        std::signal(SIGINT, request_stop);
+        std::signal(SIGTERM, request_stop);
+        Gateway gateway(properties, provider);
+        while (!stop_requested)
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "Gateway failed: " << error.what() << std::endl;
+        return 1;
+    }
+}

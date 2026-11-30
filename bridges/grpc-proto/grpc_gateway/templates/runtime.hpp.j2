@@ -1,0 +1,246 @@
+// Shared C++ runtime helpers for the generated standalone gRPC / DDS bridge.
+#pragma once
+
+#include <atomic>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <csignal>
+#include <functional>
+#include <future>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <locale>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <type_traits>
+#include <vector>
+#include <grpcpp/grpcpp.h>
+#include <google/protobuf/empty.pb.h>
+#include <dds/dds.hpp>
+#include <dds/topic/find.hpp>
+#include "model.hpp"
+{% if unary %}
+#include "gateway_services.hpp"
+{% endif %}
+{% for source in model.sources %}
+#include "{{ source[:-6] }}.grpc.pb.h"
+{% endfor %}
+
+// Throw std::invalid_argument (mapped to gRPC INVALID_ARGUMENT) when a precondition fails.
+inline void require(bool condition, const char* message)
+{
+    if (!condition) throw std::invalid_argument(message);
+}
+
+// Format a DDS SQL ContentFilteredTopic parameter; rejects apostrophes and NUL bytes.
+inline std::string filter_parameter(const std::string& value)
+{
+    require(value.find('\'') == std::string::npos && value.find('\0') == std::string::npos,
+            "DDS SQL subscription filters cannot represent strings containing apostrophes or NUL");
+    return "'" + value + "'";
+}
+
+inline std::string filter_parameter(bool value)
+{
+    return value ? "TRUE" : "FALSE";
+}
+
+template<typename T>
+typename std::enable_if<std::is_integral<T>::value
+    && !std::is_same<T, bool>::value, std::string>::type filter_parameter(T value)
+{
+    return std::to_string(value) + (sizeof(T) > 4 ? "L" : "");
+}
+
+template<typename T>
+typename std::enable_if<std::is_floating_point<T>::value, std::string>::type
+filter_parameter(T value)
+{
+    require(std::isfinite(value), "DDS subscription filter values must be finite");
+    std::ostringstream text;
+    text.imbue(std::locale::classic());
+    text << std::scientific << std::setprecision(std::numeric_limits<T>::max_digits10)
+         << (value == 0 ? T(0) : value);
+    return text.str();
+}
+
+// Per-call DDS subscription (plain or ContentFilteredTopic) with a generation guard
+// to discard late samples from an older filter value after a bidi filter update.
+template<typename T>
+struct Subscription {
+    dds::topic::ContentFilteredTopic<T> filtered{dds::core::null};
+    dds::sub::DataReader<T> reader{dds::core::null};
+    std::mutex mutex;
+    uint64_t generation{0};
+    std::string parameter;
+    std::function<bool(const T&)> matches;
+
+    void update(std::string next, std::function<bool(const T&)> predicate) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (next == parameter) return;
+        const std::vector<std::string> parameters{next};
+        (void)reader.take();
+        filtered.filter_parameters(parameters.begin(), parameters.end());
+        parameter = std::move(next);
+        matches = std::move(predicate);
+        ++generation;
+    }
+
+    template<typename Function>
+    bool forward(Function deliver) {
+        std::unique_lock<std::mutex> lock(mutex);
+        const auto current = generation;
+        auto samples = reader.take();
+        lock.unlock();
+        for (const auto& sample : samples) {
+            {
+                std::lock_guard<std::mutex> selection(mutex);
+                if (generation != current) return true;
+                // CFT propagation cannot recall old-filter samples already in flight.
+                if (!sample.info().valid() || (matches && !matches(sample.data()))) continue;
+            }
+            // A slow gRPC write must not block a filter update. Only this
+            // selected sample may still be dispatched under the old filter.
+            if (!deliver(sample.data())) return false;
+        }
+        return true;
+    }
+};
+
+// RAII capacity guard enforcing the configured max_calls limit across all active RPCs.
+class CallGuard {
+    std::atomic<int>& active_;
+public:
+    CallGuard(std::atomic<int>& active, int maximum) : active_(active) {
+        int value = active_.load();
+        do {
+            if (value >= maximum) throw std::length_error("Maximum concurrent gateway calls reached");
+        } while (!active_.compare_exchange_weak(value, value + 1));
+    }
+    ~CallGuard() { --active_; }
+    CallGuard(const CallGuard&) = delete;
+    CallGuard& operator=(const CallGuard&) = delete;
+};
+
+// Owns the shared DDS DomainParticipant, QoSProvider, topics, and unary worker threads.
+struct Runtime {
+    dds::domain::DomainParticipant participant;
+    dds::core::QosProvider qos;
+    std::string reader_profile;
+    std::string writer_profile;
+    int timeout_ms;
+    int max_calls;
+    std::atomic<int> active{0};
+    std::atomic<bool> stopping{false};
+    std::mutex topic_mutex;
+    std::atomic<uint64_t> next_subscription{0};
+    struct Worker {
+        std::thread thread;
+        std::shared_ptr<std::atomic<bool>> done;
+    };
+    std::mutex workers_mutex;
+    std::vector<Worker> workers;
+
+    Runtime(int domain, std::string reader, std::string writer, int timeout, int calls,
+            dds::core::QosProvider provider = dds::core::QosProvider("gateway.xml"))
+        : participant(domain), qos(std::move(provider)), reader_profile(std::move(reader)),
+          writer_profile(std::move(writer)), timeout_ms(timeout), max_calls(calls) {
+        workers.reserve(max_calls);
+    }
+
+    ~Runtime() {
+        stopping = true;
+        for (auto& worker : workers) worker.thread.join();
+    }
+
+    template<typename Function>
+    auto submit(Function function) {
+        using Result = decltype(function());
+        auto task = std::make_shared<std::packaged_task<Result()>>(std::move(function));
+        auto result = task->get_future();
+        auto done = std::make_shared<std::atomic<bool>>(false);
+        std::lock_guard<std::mutex> lock(workers_mutex);
+        for (auto worker = workers.begin(); worker != workers.end();) {
+            if (*worker->done) {
+                worker->thread.join();
+                worker = workers.erase(worker);
+            } else {
+                ++worker;
+            }
+        }
+        workers.push_back({std::thread([task, done] {
+            (*task)();
+            *done = true;
+        }), done});
+        return result;
+    }
+
+    template<typename T>
+    dds::topic::Topic<T> topic(const std::string& name) {
+        std::lock_guard<std::mutex> lock(topic_mutex);
+        auto value = dds::topic::find<dds::topic::Topic<T>>(participant, name);
+        if (value == dds::core::null) value = dds::topic::Topic<T>(participant, name);
+        return value;
+    }
+
+    template<typename T>
+    dds::pub::DataWriter<T> writer(const std::string& topic) {
+        auto writer_qos = qos.datawriter_qos(writer_profile);
+        writer_qos << dds::core::policy::WriterDataLifecycle::
+            ManuallyDisposeUnregisteredInstances();
+        return dds::pub::DataWriter<T>(dds::pub::Publisher(participant),
+            this->topic<T>(topic), writer_qos);
+    }
+    template<typename T>
+    std::unique_ptr<Subscription<T>> subscription(
+        const std::string& name, const std::string& field = "",
+        std::string parameter = "", std::function<bool(const T&)> matches = {}) {
+        auto result = std::unique_ptr<Subscription<T>>(new Subscription<T>());
+        auto source = topic<T>(name);
+        auto subscriber = dds::sub::Subscriber(participant);
+        auto reader_qos = qos.datareader_qos(reader_profile);
+        if (field.empty()) {
+            result->reader = dds::sub::DataReader<T>(subscriber, source, reader_qos);
+        } else {
+            result->filtered = dds::topic::ContentFilteredTopic<T>(
+                source, "GrpcFilter_" + std::to_string(++next_subscription),
+                dds::topic::Filter(field + " = %0", {parameter}));
+            result->reader = dds::sub::DataReader<T>(subscriber, result->filtered, reader_qos);
+            result->parameter = std::move(parameter);
+            result->matches = std::move(matches);
+        }
+        return result;
+    }
+
+    bool cancelled(grpc::ServerContext* context) const {
+        return stopping || context->IsCancelled();
+    }
+
+    template<typename Function>
+    grpc::Status call(grpc::ServerContext* context, Function function) {
+        try {
+            auto guard = std::make_shared<CallGuard>(active, max_calls);
+            if (cancelled(context)) return {grpc::StatusCode::CANCELLED, "Call cancelled"};
+            return function(guard);
+        } catch (const std::invalid_argument& error) {
+            return {grpc::StatusCode::INVALID_ARGUMENT, error.what()};
+        } catch (const std::length_error& error) {
+            return {grpc::StatusCode::RESOURCE_EXHAUSTED, error.what()};
+        } catch (const dds::core::OutOfResourcesError& error) {
+            return {grpc::StatusCode::RESOURCE_EXHAUSTED, error.what()};
+        } catch (const dds::core::TimeoutError& error) {
+            return {grpc::StatusCode::DEADLINE_EXCEEDED, error.what()};
+        } catch (const std::exception& error) {
+            std::cerr << "Gateway call failed: " << error.what() << std::endl;
+            return {grpc::StatusCode::INTERNAL, error.what()};
+        }
+    }
+};
+
+{% include "converters.hpp.j2" %}

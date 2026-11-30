@@ -1,0 +1,70 @@
+"""Generated Python DDS-RPC diagnostic client; input and result are DDS-native types."""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "dds/python"))
+sys.path.insert(0, str(ROOT))
+from runtime_config import setting
+import rti.connextdds as dds
+import rti.rpc as rpc
+import model
+import gateway_services
+
+OPERATIONS = {
+{% for method in unary %}
+    {{ method.full_name|cpp }}: ({{ method.interface|cpp }}, {{ method.name|cpp }},
+        {{ method.request|cpp }}, {{ method.service_name|cpp }}),
+{% endfor %}
+}
+
+
+async def call(args) -> None:
+    interface, method, request, name = OPERATIONS[args.method]
+    request_type = model.GatewayDds
+    for part in request.split("."):
+        request_type = getattr(request_type, part)
+    participant = dds.DomainParticipant(args.domain)
+    try:
+        client_type = type(interface + "Client",
+                           (getattr(gateway_services, interface), rpc.ClientBase), {})
+        client = client_type(participant, name, max_wait_per_call=dds.Duration(args.timeout))
+        try:
+            if not await client.wait_for_service_async(dds.Duration(args.timeout)):
+                raise TimeoutError(f"DDS-RPC service not discovered: {name}")
+            result = await asyncio.wait_for(
+                getattr(client, method)(request_type(**json.loads(args.input))), args.timeout)
+            print(f"DDS_RPC_RESULT {result}", flush=True)
+        finally:
+            client.close()
+    finally:
+        participant.close()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--method", choices=OPERATIONS, required=True)
+    parser.add_argument("--input", default="{}", help="JSON object of DDS request fields")
+    parser.add_argument("--domain", type=int)
+    parser.add_argument("--timeout", type=float)
+    args = parser.parse_args()
+    try:
+        if args.domain is None:
+            args.domain = int(setting("domain_id"))
+        if args.timeout is None:
+            args.timeout = int(setting("rpc_timeout_ms")) / 1000
+    except (KeyError, ValueError) as error:
+        parser.error(f"Cannot resolve runtime defaults; set the variables or pass explicit options: {error}")
+    if not 0 <= args.domain <= 232 or args.timeout <= 0:
+        parser.error("Invalid domain or timeout")
+    asyncio.run(call(args))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

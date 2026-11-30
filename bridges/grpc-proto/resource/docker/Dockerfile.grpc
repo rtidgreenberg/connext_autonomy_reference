@@ -1,0 +1,57 @@
+FROM ubuntu:24.04
+
+ARG RTI_LICENSE_AGREEMENT_ACCEPTED
+
+RUN test "$RTI_LICENSE_AGREEMENT_ACCEPTED" = accepted || \
+    (echo "Build with --build-arg RTI_LICENSE_AGREEMENT_ACCEPTED=accepted after reviewing the RTI license agreement." >&2; exit 1)
+
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        build-essential \
+        ca-certificates \
+        cmake \
+        curl \
+        libgrpc++-dev \
+        libprotobuf-dev \
+        pkg-config \
+        protobuf-compiler \
+        protobuf-compiler-grpc \
+        python3 \
+        python3-venv \
+    && curl -fsSL https://packages.rti.com/deb/official/repo.key \
+        -o /usr/share/keyrings/rti-official-archive.gpg \
+    && printf 'deb [arch=%s signed-by=/usr/share/keyrings/rti-official-archive.gpg] https://packages.rti.com/deb/official noble main\n' \
+        "$(dpkg --print-architecture)" > /etc/apt/sources.list.d/rti.list \
+    && apt-get update \
+    && DEBIAN_FRONTEND=noninteractive \
+        RTI_LICENSE_AGREEMENT_ACCEPTED="$RTI_LICENSE_AGREEMENT_ACCEPTED" \
+        apt-get install -y --no-install-recommends \
+            rti-connext-dds-7.7.0-lib-dev=7.7.0.0-1-1bookworm \
+            rti-connext-dds-7.7.0-rtiddsgen=7.7.0.0-1-1bookworm \
+            rti-connext-dds-7.7.0-services-routing=7.7.0.0-1-1bookworm \
+            rti-connext-dds-7.7.0-services-routing-dev=7.7.0.0-1-1bookworm \
+            rti-connext-dds-7.7.0-tools-cli=7.7.0.0-1-1bookworm \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV NDDSHOME=/opt/rti.com/rti_connext_dds-7.7.0 \
+    VIRTUAL_ENV=/opt/connext-venv \
+    PYTHONUNBUFFERED=1 \
+    HOME=/tmp \
+    RTI_LICENSE_FILE=/shared/rti_license.dat
+
+ARG CONNEXTDDS_ARCH=x64Linux4gcc8.5.0
+ENV CONNEXTDDS_ARCH=${CONNEXTDDS_ARCH} \
+    PATH=/opt/connext-venv/bin:/opt/rti.com/rti_connext_dds-7.7.0/bin:${PATH}
+ENV LD_LIBRARY_PATH=${NDDSHOME}/lib/${CONNEXTDDS_ARCH}
+
+RUN test -d "${NDDSHOME}/lib/${CONNEXTDDS_ARCH}" \
+    && python3 -m venv "$VIRTUAL_ENV"
+
+COPY pyproject.toml /opt/grpc-gateway-setup/
+COPY grpc_gateway /opt/grpc-gateway-setup/grpc_gateway/
+RUN python -m pip install --no-cache-dir \
+        rti.connext==7.7.0 '/opt/grpc-gateway-setup[interactive,test]' \
+    && grpc-dds-gateway env-check \
+    && python -c 'import grpc; import rti.connextdds'
+
+WORKDIR /gateway
+CMD ["/bin/bash"]

@@ -1,0 +1,218 @@
+# Generated standalone gRPC / DDS bridge
+
+Generated configuration: **{{ model.config.name }}**. Customer inputs are Protobuf
+and XML; do not edit generated C++ or IDL. Regenerate after schema, key, bound,
+method, topic or DDS-RPC service changes.
+
+## Run
+
+Build with `grpc-dds-gateway build --output .`, then launch with
+`grpc-dds-gateway run --output .` or `bash run.sh`. Use the Connext 7.7 gateway
+container documented in the setup utility's quickstart.
+The native executable is `build/grpc_dds_bridge`. It links Connext DDS and gRPC,
+not Routing Service. The executable loads XML directly with Connext
+`QosProvider`; neither Python nor the setup package is needed at runtime.
+Run `grpc-dds-gateway test --output .` for generated conversion/bounds/call-limit
+self-tests; it does not send business requests to a running system.
+For an **opt-in live check**, run `grpc-dds-gateway demo --output .` after building.
+It verifies every enabled method (including exact unary values and actual DDS
+stream receipt), or fails explicitly with diagnostics. It does not launch the
+configured production endpoint: it creates a private runtime XML, a fresh DDS
+domain tag and selected domain, loopback-only DDS transport, and an available
+loopback gRPC port. Literal XML listener/domain values and placeholders alike are
+replaced only in that disposable runtime. Customer configuration, generated
+files and production participants are never modified. Owned processes and DDS
+participants are stopped on completion, failure or Ctrl-C; runtime files/logs
+are removed. Failure messages include process logs.
+Demo requires `rti.connextdds` and `grpcio` in the active Python environment.
+`gateway.python=false` and unary operations without any same-name/type echo
+result fields are explicitly unsupported by the diagnostic demo.
+Launchers reject a missing/stale build fingerprint. Rebuild after regeneration;
+a failed rebuild invalidates the previous fingerprint.
+
+For continuous diagnostic traffic, stop the configured gateway first, then run:
+
+```sh
+grpc-dds-gateway simulate --output . --confirm-live-traffic --duration 1200
+```
+
+This mode starts the bridge and diagnostic peers on the **saved DDS domain,
+topics and service names**, not an isolated domain. Stop real DDS-RPC service
+implementations first and do not use a production domain. Each round verifies
+all enabled methods and prints `SIM_TRAFFIC` with values and a round number.
+Traffic runs for approximately 20 minutes by default, or until Ctrl+C, and all
+owned processes are stopped afterward. Finite in-progress checks can extend
+beyond the selected duration. Simulation needs the setup Python environment
+and generated Python DDS outputs; native bridge execution still does not.
+
+Runtime domain/listener overrides are available only for XML values expressed
+as `$(NAME)` placeholders. Export the variables before launching.
+For an explicit temporary listener override, use
+`grpc-dds-gateway run --output . --listen-address ADDRESS:PORT`; this also works
+with a literal saved listener and does not edit generated XML.
+Normal setup and simulation use host networking on Linux, so DDS
+discovery shares the host network and gRPC uses the saved listener without port
+mapping. Keep that listener on loopback for local-only plaintext access.
+The isolated demo still uses a private DDS tag and loopback-only transport.
+The generated manifest records the build-time model. Runtime changes must not
+be mistaken for a regenerated schema. Stop with Ctrl-C.
+
+## Advanced networking: publish only the gRPC port
+
+From the bridge folder on the host, `resource/docker/run-gw-setup.sh --run OUTPUT --port PORT`
+publishes gRPC on host loopback without sharing the host network for DDS
+discovery. It does not configure external DDS discovery or start application
+services. Use the default launcher for the Linux quickstart.
+
+## Endpoints
+
+{% for method in methods %}
+- **{{ method.full_name }}** ({{ method.kind }}): request `{{ method.request }}`,
+  response `{{ method.response }}`.
+{% if method.input_topic %}
+  DDS input data topic: `{{ method.input_topic }}`.
+{% endif %}
+{% if method.output_topic %}
+  DDS output data topic: `{{ method.output_topic }}`.
+{% endif %}
+{% if method.service_name %}
+  DDS-RPC service: `{{ method.service_name }}`.
+{% endif %}
+{% endfor %}
+
+The standalone process owns typed DDS endpoints and generated DDS-RPC clients.
+Routing Service is not required for generation, compilation or execution.
+The original Shapes adapter and Kafka transformation remain unchanged.
+
+## Native XML configuration
+
+The original setup XML remains the generation input. The generated `gateway.xml`
+is standard DDS QoS XML: profile `GrpcBridgeRuntime::{{ model.config.name }}`
+contains non-propagated participant Property QoS entries named
+`gateway.listen_address`, `gateway.domain_id`, `gateway.reader_qos`, and so on.
+The entries retain their original `$(NAME)` references and XML variable defaults.
+There are no Routing Service or plugin declarations in the runtime XML.
+
+The executable loads `gateway.xml` through one `QosProvider`, reads
+the resolved properties, and uses the selected reader/writer profiles (defaulting
+to `BuiltinQosLib::Generic.KeepLastReliable.TransientLocal`). It does
+not perform its own XML parsing or variable substitution.
+`NDDS_QOS_PROFILES` remains enabled, including default participant QoS; implicit
+user/resource QoS files are disabled for the explicit provider.
+
+```sh
+bash run.sh -DDDS_DOMAIN_ID=175 -DGRPC_LISTEN_ADDRESS=127.0.0.1:50071
+# Or invoke the native executable directly, without the freshness check:
+./build/grpc_dds_bridge --config gateway.xml \
+    --profile GrpcBridgeRuntime::{{ model.config.name }} -DDDS_DOMAIN_ID=175
+```
+
+Command-line definitions override the environment, which overrides XML defaults.
+Definitions are applied before any DDS configuration is loaded, so they also
+affect QoS policy substitutions. A definition only affects fields referencing
+that variable, not literal values. Duplicate/malformed definitions and invalid
+runtime settings fail explicitly. Connext owns XML substitution semantics.
+The original setup XML is not a native runtime file: regenerate it to obtain
+the Property QoS profile after changing build-time mappings.
+
+`bash run.sh [RUNTIME.xml] [-DNAME=value ...]` validates the build using
+`sha256sum` and then executes the native bridge. `--config`, `--qos-file` and
+`--profile` are native executable options; paths are relative to the working
+directory. SIGINT and SIGTERM trigger graceful shutdown and DDS worker cleanup.
+
+## Python examples
+
+Python Protobuf and gRPC bindings (including imported schemas) are always in
+`grpc/python/`; generation requires `grpcio-tools` and clients require `grpcio`
+(both are installed by a normal `grpc-dds-gateway` installation).
+Add that directory to `PYTHONPATH`, then import `<schema>_pb2` and
+`<schema>_pb2_grpc` (preserving any proto subdirectories as Python packages).
+`python/requests.json` contains one JSON-format request per enabled method,
+including streaming methods. Use `google.protobuf.json_format.ParseDict` with
+the corresponding generated request type; pass `iter([request])` for client
+or bidirectional streams. For unary/server streams pass the request directly.
+Only send these samples to an endpoint you intend to exercise: **do not send
+diagnostic traffic to a production gateway**. Prefer the isolated demo command.
+
+{% if model.python %}
+Run `python python/subscriber.py --topic TOPIC --domain DOMAIN --count 1 --timeout 15`.
+Use `--qos LIBRARY::PROFILE` if you selected a different profile.
+{% if unary %}
+Run `python python/rpc_client.py --help` for generated unary operations.
+{% endif %}
+The Python environment needs `rti.connext`; generated classes are DDS-native,
+not Protobuf Python classes. Helpers use the selected XML domain, reader profile
+and RPC timeout defaults/placeholders. Explicit command-line arguments override
+those settings.
+{% else %}
+Python DDS generation was disabled in the source XML.
+{% endif %}
+
+{% if unary %}
+`build/example_service DOMAIN [DELAY_MS [fail]]` starts a **diagnostic echo DDS-RPC service**.
+It copies same-name, same-type request fields to result fields; other result
+fields retain defaults. Replace this diagnostic service with real application
+logic. It is not a business-operation implementation.
+The optional delay/failure arguments exercise cancellation and remote error paths.
+{% endif %}
+
+DDS data types are under `GatewayDds` to avoid Protobuf C++ symbol collisions.
+DDS-RPC interfaces have unscoped `GatewayRpc_<flattened-service>` names for
+native/Python interoperability. Existing DDS applications must use/adapt the
+generated contract; matching a Protobuf schema does not establish wire
+compatibility with an unrelated existing DDS model.
+
+## Supported contract and limitations
+
+- Server-side gateway orientation only.
+- Proto3 top-level messages with scalar numeric/bool/string/bytes fields and
+  repeated scalar fields; no repeated bytes, nested/message fields, enums,
+  optional/oneof or recursive models yet. Unsupported constructs fail validation.
+  Use lowercase snake_case fields and unique source basenames. Custom Protobuf
+  options and empty user messages are unsupported; configure keys/bounds in XML
+  and use `google.protobuf.Empty` for an empty control message.
+- Strings and sequences use the configured finite bounds.
+- Unary calls use generated DDS-RPC and return real results. Cancellation stops
+  waiting locally; it does not undo remote application work. Each worker owns
+  its client and retains capacity until the finite native wait ends. Shutdown
+  joins workers before destroying DDS entities; separate discovery/operation
+  waits can take approximately twice the configured RPC timeout to drain.
+- Client streams currently require an Empty terminal response. Success means
+  DDS writes and applicable middleware acknowledgments, not business completion.
+- Server streams continue until cancellation/disconnect. With `filter_field`
+  unset, requests may use any supported message type: their fields do not select
+  samples, and a normal DDS reader receives all samples on the output topic.
+  A filtered server-stream request must contain only its configured scalar filter
+  field. Each filtered call owns a DDS ContentFilteredTopic (CFT); reopen the
+  stream to change its value. Streams do not infer completion from silence.
+- Bidirectional calls require an initial message. Its mapped field initializes
+  the CFT; subsequent messages update the same CFT before being forwarded to DDS.
+  XML `filter_field` is only a mapping: values come from gRPC, with no XML values
+  or extra control messages. Client half-close leaves the response flow active
+  until cancellation/disconnect. Neither stream closure disposes shared DDS instances.
+- A changed filter discards queued old-filter responses, including batches
+  already taken by the gateway. An unchanged filter preserves queued responses.
+  One response already selected for delivery may still be written under the old
+  filter; responses already handed to gRPC may still arrive. Writer-side propagation
+  is asynchronous, not an acknowledged remote cutover; a dispatch guard rejects
+  late old-filter samples.
+- Connext 7.7 SQL CFT string values cannot contain apostrophes or embedded NUL.
+  These and nonfinite numeric filter values return `INVALID_ARGUMENT`, without
+  silently falling back to application-only filtering.
+- Each outbound call has its own bounded DDS reader cache. At most the configured
+  number of calls are active. DDS history/resource limits define retention and
+  slow-consumer behavior; no unbounded application queue is added.
+- The default QoS is reliable/transient-local, KEEP_LAST depth 64, with at most
+  64 instances/4096 samples. Custom profiles may change retention. Writer
+  auto-disposal is disabled. Subscription filtering executes in DDS, with
+  writer-side filtering where supported.
+- Plaintext, unauthenticated gRPC is a **trusted local demo mode**, not a
+  production security configuration. Default binding is loopback.
+- Closing streams does not provide application-level exactly-once delivery.
+- Build and runtime use the same SDK/library image. This is a source deliverable,
+  not a binary portable to arbitrary operating systems.
+
+The copied `configuration.xml` rewrites schema paths to `proto/` for relocation.
+Regenerate into a different output directory when using that copied configuration;
+do not overwrite the source directory. Hash ownership protects generated files
+from accidental replacement; preserve custom code outside generated files.
