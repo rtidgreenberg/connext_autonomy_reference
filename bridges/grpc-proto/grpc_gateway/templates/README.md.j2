@@ -6,24 +6,18 @@ method, topic or DDS-RPC service changes.
 
 ## Run
 
-Build with `grpc-dds-gateway build --output .`, then launch with
-`grpc-dds-gateway run --output .` or `bash run.sh`. Use the Connext 7.7 gateway
-container documented in the setup utility's quickstart.
-The native executable is `build/grpc_dds_bridge`. It links Connext DDS and gRPC,
-not Routing Service. The executable loads XML directly with Connext
-`QosProvider`; neither Python nor the setup package is needed at runtime.
-Run `grpc-dds-gateway test --output .` for generated conversion/bounds/call-limit
-self-tests; it does not send business requests to a running system.
-For an **opt-in live check**, run `grpc-dds-gateway demo --output .` after building.
-It verifies every enabled method (including exact unary values and actual DDS
-stream receipt), or fails explicitly with diagnostics. It does not launch the
-configured production endpoint: it creates a private runtime XML, a fresh DDS
-domain tag and selected domain, loopback-only DDS transport, and an available
-loopback gRPC port. Literal XML listener/domain values and placeholders alike are
-replaced only in that disposable runtime. Customer configuration, generated
-files and production participants are never modified. Owned processes and DDS
-participants are stopped on completion, failure or Ctrl-C; runtime files/logs
-are removed. Failure messages include process logs.
+From **this generated directory** in the Connext container:
+
+```sh
+grpc-dds-gateway build --output .
+grpc-dds-gateway test --output .
+```
+
+To try the bridge with temporary peers, run `grpc-dds-gateway demo --output .`.
+It verifies every enabled method using loopback connections and an isolated DDS
+domain tag, then stops the peers. To connect **your own** clients and DDS
+applications instead, run `bash run.sh`. Wait for `GATEWAY_READY`; press
+`Ctrl+C` to stop. The native bridge requires neither Python nor Routing Service.
 Demo requires `rti.connextdds` and `grpcio` in the active Python environment.
 `gateway.python=false` and unary operations without any same-name/type echo
 result fields are explicitly unsupported by the diagnostic demo.
@@ -82,7 +76,6 @@ services. Use the default launcher for the Linux quickstart.
 
 The standalone process owns typed DDS endpoints and generated DDS-RPC clients.
 Routing Service is not required for generation, compilation or execution.
-The original Shapes adapter and Kafka transformation remain unchanged.
 
 ## Native XML configuration
 
@@ -212,7 +205,5 @@ compatibility with an unrelated existing DDS model.
 - Build and runtime use the same SDK/library image. This is a source deliverable,
   not a binary portable to arbitrary operating systems.
 
-The copied `configuration.xml` rewrites schema paths to `proto/` for relocation.
-Regenerate into a different output directory when using that copied configuration;
-do not overwrite the source directory. Hash ownership protects generated files
-from accidental replacement; preserve custom code outside generated files.
+To regenerate, use your original setup XML. Keep custom code outside this
+directory so that regeneration does not overwrite your work.

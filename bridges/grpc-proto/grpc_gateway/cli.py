@@ -399,10 +399,10 @@ def _configure(working: Path, path: Path, config_name: str | None,
     saved_output = config.value("output_directory", "")
     suggested_output = (path.parent / saved_output).resolve() if saved_output else (
         Path.cwd() / "build-grpc" / path.parent.name).resolve()
-    _step("Generated adapter output", "Choose where generated source, build files and test helpers "
+    _step("Generated bridge output", "Choose where generated source, build files and test helpers "
           "will be saved. Keep this directory in your persistent workspace.")
     output = output.resolve() if output is not None else _workspace_path(answer(questionary.path(
-        "Generated adapter output directory:", default=str(suggested_output),
+        "Generated bridge output directory:", default=str(suggested_output),
         validate=lambda value: _output_directory(value, path)).ask()))
     output_validation = _output_directory(str(output), path)
     if output_validation is not True:
@@ -412,7 +412,7 @@ def _configure(working: Path, path: Path, config_name: str | None,
     updates.update({key: None for key in config.properties if key not in entries})
     workflow.configure(working, updates, config.name, save=False)
     _step("Review and save", "Check the mappings and settings below. Saving writes the configuration; "
-          "it does not build the adapter or start the gateway.")
+          "it does not build or start the bridge.")
     print(f"\nGateway: {config.name}\nConfiguration: {path}\nOutput: {output}")
     variables = {**config.defaults, **config.environment}
     print(f"DDS domain: {expand(entries['gateway.domain_id'], variables)}"
@@ -441,7 +441,7 @@ def _complete_setup(result: dict, jobs: int) -> bool:
         ["grpc-dds-gateway", "build", "--output", str(output), "--jobs", str(jobs)],
         ["grpc-dds-gateway", "test", "--output", str(output)],
     ]
-    _step("Generate, build and test", "Generate the adapter, compile it and run local self-tests. "
+    _step("Generate, build and test", "Generate the bridge, compile it and run local self-tests. "
           "This does not send live application traffic.")
     if not _answer(questionary.confirm(
             "Generate, build, and run self-tests?", default=True).ask()):
@@ -463,7 +463,7 @@ def _complete_setup(result: dict, jobs: int) -> bool:
                 f"{label} failed: {error}\nRetry command: {_command(command)}"
             ) from error
     result.update(built=True, tested=True)
-    print(f"\nAdapter ready: {output}\nSelf-tests passed; no live application traffic was sent.")
+    print(f"\nBridge ready: {output}\nSelf-tests passed; no live application traffic was sent.")
     print("Live demo command: " + _command(
         ["grpc-dds-gateway", "demo", "--output", str(output)]))
     _step("Isolated live demo", "Optional: start temporary diagnostic peers and send test traffic "
