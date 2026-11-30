@@ -30,16 +30,9 @@ using namespace rti::all;
 /*
  * DDSParticipantSetup Class
  * 
- * Manages the core DDS infrastructure for the application:
- *   - DomainParticipant: Represents the application's connection to a DDS domain
- *   - AsyncWaitSet: Centrally managed event dispatcher that handles all DDS status events
- *                   (data available, publication matched, liveliness changes, etc.) across
- *                   all readers and writers in asynchronous thread pool
- *   - QoS File Path: Stores the path to XML QoS configuration file for reuse by readers/writers
- * 
- * The AsyncWaitSet enables event-driven processing with configurable thread pool size,
- * allowing readers and writers to register status conditions and callbacks that execute
- * asynchronously when events occur.
+ * The participant joins one DDS domain. Readers and writers share its XML
+ * configuration and one AsyncWaitSet instead of creating a thread per endpoint.
+ * Each endpoint attaches only the conditions it wants the wait set to dispatch.
  */
 class DDSParticipantSetup {
 private:
@@ -64,43 +57,28 @@ public:
               _async_waitset(
                       AsyncWaitSetProperty().thread_pool_size(thread_pool_size))
     {
-        try {
-            if (!participant_qos_file.empty()
-                && !participant_qos_profile.empty()) {
-                // Create QosProvider and DomainParticipant with profile
-                dds::core::QosProvider qos_provider(participant_qos_file);
-
-                auto participant_qos =
-                        qos_provider.participant_qos(participant_qos_profile);
-
-                // Name the Participant so it's easier to track
-                participant_qos
-                        << rti::core::policy::EntityName().name(app_name);
-
-                // Create Participant
-                _participant = dds::domain::DomainParticipant(
-                        _domain_id,
-                        participant_qos);
-
-                // Print to console before DistLogger is initialized
-                std::cout << "DDSParticipantSetup created with QoS profile: "
-                          << participant_qos_profile
-                          << " from file: " << participant_qos_file
-                          << " and Domain ID: " << domain_id << std::endl;
-            } else {
-                // Fallback to default
-                _participant = dds::domain::DomainParticipant(1);
-                std::cout << "DDSParticipantSetup created with default QoS"
-                          << std::endl;
-            }
-        } catch (const std::exception &e) {
-            std::cerr << "Failed to create DomainParticipant with QoS profile: "
-                      << e.what() << std::endl;
-            // Fallback to default
-            _participant = dds::domain::DomainParticipant(1);
+        // Without a named profile, use default participant QoS on the requested
+        // domain. The XML path is still available for endpoint-specific QoS.
+        if (participant_qos_profile.empty()) {
+            _participant = dds::domain::DomainParticipant(_domain_id);
+        } else {
+            dds::core::QosProvider provider(participant_qos_file);
+            auto qos = provider.participant_qos(participant_qos_profile);
+            qos << rti::core::policy::EntityName().name(app_name);
+            _participant = dds::domain::DomainParticipant(_domain_id, qos);
         }
+    }
 
+    DDSParticipantSetup(const DDSParticipantSetup&) = delete;
+    DDSParticipantSetup& operator=(const DDSParticipantSetup&) = delete;
 
+    // Endpoint handlers capture their wrapper. Wait for detachment to complete
+    // before destroying it; never wait here from that condition's own handler.
+    void detach_and_wait(dds::core::cond::Condition condition)
+    {
+        rti::core::cond::AsyncWaitSetCompletionToken done(_async_waitset);
+        _async_waitset.detach_condition(condition, done);
+        done.wait();
     }
 
     ~DDSParticipantSetup()
@@ -134,7 +112,6 @@ public:
         return _qos_file_path;
     }
 
-    // Additional public methods can be added here
 };
 
 #endif  // DDS_PARTICIPANT_SETUP

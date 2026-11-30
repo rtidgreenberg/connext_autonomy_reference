@@ -121,8 +121,7 @@ auto position_writer = std::make_shared<DDSWriterSetup<example_types::Position>>
     dds_participant, topics::POSITION_TOPIC, qos_profiles::ASSIGNER);
 
 // Enable async processing with custom callbacks
-command_reader->set_data_handler(process_command_data);
-command_reader->enable_async();
+command_reader->set_data_available_handler(process_command_data);
 
 // Use RTI Logger for distributed logging
 auto& rti_logger = rti::config::Logger::instance();

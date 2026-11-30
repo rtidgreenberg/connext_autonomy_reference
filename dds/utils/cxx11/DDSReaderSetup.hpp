@@ -29,7 +29,6 @@ using namespace rti::all;
  * Manages DataReader creation and event-driven callback processing:
  *   - DataReader: Subscribes to messages on a specified topic with configurable QoS
  *   - Status Callbacks: Supports multiple DDS event callbacks including:
- *       * data_available: Fires when new data is available to read
  *       * subscription_matched: Fires when writers matching the subscription are discovered
  *       * liveliness_changed: Fires when writer liveliness status changes
  *       * requested_deadline_missed: Fires when expected data deadline is missed
@@ -69,10 +68,11 @@ public:
 
     // Constructor accepting a DDSParticipantSetup for Reader setup
     explicit DDSReaderSetup(
-            std::shared_ptr<DDSParticipantSetup> &p_setup,
+            const std::shared_ptr<DDSParticipantSetup> &p_setup,
             const std::string &topic_name,
             const std::string &qos_profile = "")
-            : _participant(p_setup->participant()),
+            : _owner(p_setup),
+              _participant(p_setup->participant()),
               _async_waitset(p_setup->async_waitset()),
               _topic_name(topic_name),
               _qos_file(p_setup->qos_file_path()),
@@ -84,7 +84,7 @@ public:
             _qos_provider = dds::core::QosProvider(_qos_file);
         }
 
-        // If Topic not already created, create new
+        // find() reuses a typed topic on this participant; it does not wait for a remote writer.
         _topic = dds::topic::find<dds::topic::Topic<T>>(
                 _participant,
                 _topic_name);
@@ -95,7 +95,7 @@ public:
                       << std::endl;
         }
 
-        // Create DataReader
+        // Look up QoS by both profile and topic so XML topic filters take effect.
         std::cout << "Creating Reader..." << std::endl;
 
         if (!_qos_file.empty() && !_qos_profile.empty()) {
@@ -118,7 +118,7 @@ public:
             std::cout << "Setting up status condition for " << _topic_name << std::endl;
             _status_condition = dds::core::cond::StatusCondition(_reader);
             
-            // Enable subscription matched status
+            // These statuses describe the endpoint. Unread data uses a separate ReadCondition.
             _status_condition.enabled_statuses(
                 dds::core::status::StatusMask::subscription_matched()
                 | dds::core::status::StatusMask::liveliness_changed()
@@ -133,25 +133,23 @@ public:
             });
             
             // Attach to AsyncWaitSet
-            try {
-                _async_waitset.attach_condition(_status_condition);
-                std::cout << "Attached status condition to AsyncWaitset for " << _topic_name << std::endl;
-            } catch (const std::exception &e) {
-                std::cerr << "Error attaching status condition: " << e.what() << std::endl;
-            }
+            _async_waitset.attach_condition(_status_condition);
             
             // Start the AsyncWaitSet
             _async_waitset.start();
         }
     }
 
-    // Destructor - detach conditions from AsyncWaitSet
+    // Attached handlers capture this wrapper's address.
+    DDSReaderSetup(const DDSReaderSetup&) = delete;
+    DDSReaderSetup& operator=(const DDSReaderSetup&) = delete;
+
     ~DDSReaderSetup()
     {
         try {
             // Detach read condition if it was attached
             if (_read_condition != dds::core::null) {
-                _async_waitset.detach_condition(_read_condition);
+                _owner->detach_and_wait(_read_condition);
                 std::cout << "Detached read condition for " << _topic_name << std::endl;
             }
         } catch (const std::exception &e) {
@@ -161,7 +159,7 @@ public:
         try {
             // Detach status condition if it was attached
             if (_status_condition != dds::core::null) {
-                _async_waitset.detach_condition(_status_condition);
+                _owner->detach_and_wait(_status_condition);
                 std::cout << "Detached status condition for " << _topic_name << std::endl;
             }
         } catch (const std::exception &e) {
@@ -179,20 +177,20 @@ public:
             return;
         }
 
-        _custom_data_handler = handler;
+        std::lock_guard<std::mutex> setup_lock(_read_setup_mutex);
+        {
+            std::lock_guard<std::mutex> lock(_handler_mutex);
+            _custom_data_handler = std::make_shared<decltype(handler)>(std::move(handler));
+        }
         std::cout << "Setting data handler for " << _topic_name << std::endl;
 
-        // Detach old read condition if it exists
+        // Replacing a callback does not require replacing the DDS condition.
         if (_read_condition != dds::core::null) {
-            try {
-                _async_waitset.detach_condition(_read_condition);
-                std::cout << "Detached previous read condition\n";
-            } catch (const std::exception &e) {
-                std::cerr << "Error detaching previous read condition: " << e.what() << std::endl;
-            }
+            return;
         }
 
-        // Create read condition with NOT_READ sample state
+        // The condition stays true while unread samples remain. The application's
+        // handler must read or take them, checking SampleInfo::valid() before using data.
         if (_reader != dds::core::null) {
             std::cout << "Creating ReadCondition with NOT_READ sample state\n";
             _read_condition = dds::sub::cond::ReadCondition(
@@ -212,7 +210,7 @@ public:
 
         // Add the registered handler to be triggered when new data comes in
         _read_condition->handler([this](dds::core::cond::Condition) {
-            _custom_data_handler(_reader);
+            (*snapshot(_custom_data_handler))(_reader);
         });
 
         // Attach condition to AsyncWaitSet
@@ -221,12 +219,13 @@ public:
             _async_waitset.attach_condition(_read_condition);
         } catch (const std::exception &e) {
             std::cerr << "Error attaching read condition: " << e.what() << '\n';
-            return;
+            _read_condition = dds::core::null;
+            throw;
         }
 
         std::cout << "Data handler configured for " << _topic_name << std::endl;
 
-        // Start - returns true if already started
+        // The wait set is shared and may already be running for another endpoint.
         _async_waitset.start();
     }
 
@@ -241,7 +240,8 @@ public:
         std::cout << "Setting subscription matched handler for " << _topic_name << std::endl;
         
         // Store the custom handler
-        _subscription_matched_callback = handler;
+        std::lock_guard<std::mutex> lock(_handler_mutex);
+        _subscription_matched_callback = std::make_shared<decltype(handler)>(std::move(handler));
     }
 
     // Set handler for liveliness changed events
@@ -253,7 +253,8 @@ public:
         }
 
         std::cout << "Setting liveliness changed handler for " << _topic_name << std::endl;
-        _liveliness_changed_callback = handler;
+        std::lock_guard<std::mutex> lock(_handler_mutex);
+        _liveliness_changed_callback = std::make_shared<decltype(handler)>(std::move(handler));
     }
 
     // Set handler for requested deadline missed events
@@ -265,7 +266,8 @@ public:
         }
 
         std::cout << "Setting requested deadline missed handler for " << _topic_name << std::endl;
-        _requested_deadline_missed_callback = handler;
+        std::lock_guard<std::mutex> lock(_handler_mutex);
+        _requested_deadline_missed_callback = std::make_shared<decltype(handler)>(std::move(handler));
     }
 
     // Set handler for requested incompatible QoS events
@@ -277,7 +279,8 @@ public:
         }
 
         std::cout << "Setting requested incompatible QoS handler for " << _topic_name << std::endl;
-        _requested_incompatible_qos_callback = handler;
+        std::lock_guard<std::mutex> lock(_handler_mutex);
+        _requested_incompatible_qos_callback = std::make_shared<decltype(handler)>(std::move(handler));
     }
 
     // Set handler for sample lost events
@@ -289,7 +292,8 @@ public:
         }
 
         std::cout << "Setting sample lost handler for " << _topic_name << std::endl;
-        _sample_lost_callback = handler;
+        std::lock_guard<std::mutex> lock(_handler_mutex);
+        _sample_lost_callback = std::make_shared<decltype(handler)>(std::move(handler));
     }
 
     // Set handler for sample rejected events
@@ -301,7 +305,8 @@ public:
         }
 
         std::cout << "Setting sample rejected handler for " << _topic_name << std::endl;
-        _sample_rejected_callback = handler;
+        std::lock_guard<std::mutex> lock(_handler_mutex);
+        _sample_rejected_callback = std::make_shared<decltype(handler)>(std::move(handler));
     }
 
     // Getter for DataReader
@@ -323,6 +328,13 @@ public:
     }
 
 private:
+    // Copy the shared pointer, not the callable. An in-flight handler keeps its
+    // state even if the application replaces it, and runs without the mutex.
+    template<typename Callback>
+    Callback snapshot(const Callback& handler) {
+        std::lock_guard<std::mutex> lock(_handler_mutex);
+        return handler;
+    }
     // Default callback for subscription matched events
     void default_on_subscription_matched()
     {
@@ -397,7 +409,8 @@ private:
         std::cout << "  Last reason: " << status.last_reason().to_string() << std::endl;
     }
 
-    // Handler that checks which status triggered and dispatches accordingly
+    // Several status bits can change before dispatch. A custom status handler
+    // should read its corresponding status, as the defaults do, to reset that bit.
     void on_status_triggered()
     {
         auto status_mask = _reader.status_changes();
@@ -405,8 +418,8 @@ private:
         // Check if subscription matched status triggered
         if ((status_mask & dds::core::status::StatusMask::subscription_matched()).any()) {
             // Call custom callback if registered, otherwise use default
-            if (_subscription_matched_callback) {
-                _subscription_matched_callback(_reader);
+            if (auto callback = snapshot(_subscription_matched_callback)) {
+                (*callback)(_reader);
             } else {
                 default_on_subscription_matched();
             }
@@ -414,8 +427,8 @@ private:
         
         // Check if liveliness changed status triggered
         if ((status_mask & dds::core::status::StatusMask::liveliness_changed()).any()) {
-            if (_liveliness_changed_callback) {
-                _liveliness_changed_callback(_reader);
+            if (auto callback = snapshot(_liveliness_changed_callback)) {
+                (*callback)(_reader);
             } else {
                 default_on_liveliness_changed();
             }
@@ -423,8 +436,8 @@ private:
         
         // Check if requested deadline missed status triggered
         if ((status_mask & dds::core::status::StatusMask::requested_deadline_missed()).any()) {
-            if (_requested_deadline_missed_callback) {
-                _requested_deadline_missed_callback(_reader);
+            if (auto callback = snapshot(_requested_deadline_missed_callback)) {
+                (*callback)(_reader);
             } else {
                 default_on_requested_deadline_missed();
             }
@@ -432,8 +445,8 @@ private:
         
         // Check if requested incompatible QoS status triggered
         if ((status_mask & dds::core::status::StatusMask::requested_incompatible_qos()).any()) {
-            if (_requested_incompatible_qos_callback) {
-                _requested_incompatible_qos_callback(_reader);
+            if (auto callback = snapshot(_requested_incompatible_qos_callback)) {
+                (*callback)(_reader);
             } else {
                 default_on_requested_incompatible_qos();
             }
@@ -441,8 +454,8 @@ private:
         
         // Check if sample lost status triggered
         if ((status_mask & dds::core::status::StatusMask::sample_lost()).any()) {
-            if (_sample_lost_callback) {
-                _sample_lost_callback(_reader);
+            if (auto callback = snapshot(_sample_lost_callback)) {
+                (*callback)(_reader);
             } else {
                 default_on_sample_lost();
             }
@@ -450,14 +463,17 @@ private:
         
         // Check if sample rejected status triggered
         if ((status_mask & dds::core::status::StatusMask::sample_rejected()).any()) {
-            if (_sample_rejected_callback) {
-                _sample_rejected_callback(_reader);
+            if (auto callback = snapshot(_sample_rejected_callback)) {
+                (*callback)(_reader);
             } else {
                 default_on_sample_rejected();
             }
         }
     }
 
+    std::shared_ptr<DDSParticipantSetup> _owner;
+    std::mutex _handler_mutex;
+    std::mutex _read_setup_mutex;
     dds::domain::DomainParticipant _participant = dds::core::null;
 
     // Async Waitset - reference to the one owned by DDSParticipantSetup
@@ -473,15 +489,15 @@ private:
     const std::string _qos_profile;
 
     // Custom data processing function
-    DataProcessingFunction _custom_data_handler;
+    std::shared_ptr<DataProcessingFunction> _custom_data_handler;
     
     // Registered status callbacks
-    SubscriptionMatchedFunction _subscription_matched_callback;
-    LivelinessChangedFunction _liveliness_changed_callback;
-    RequestedDeadlineMissedFunction _requested_deadline_missed_callback;
-    RequestedIncompatibleQosFunction _requested_incompatible_qos_callback;
-    SampleLostFunction _sample_lost_callback;
-    SampleRejectedFunction _sample_rejected_callback;
+    std::shared_ptr<SubscriptionMatchedFunction> _subscription_matched_callback;
+    std::shared_ptr<LivelinessChangedFunction> _liveliness_changed_callback;
+    std::shared_ptr<RequestedDeadlineMissedFunction> _requested_deadline_missed_callback;
+    std::shared_ptr<RequestedIncompatibleQosFunction> _requested_incompatible_qos_callback;
+    std::shared_ptr<SampleLostFunction> _sample_lost_callback;
+    std::shared_ptr<SampleRejectedFunction> _sample_rejected_callback;
 };
 
 #endif  // DDS_READER_SETUP_HPP

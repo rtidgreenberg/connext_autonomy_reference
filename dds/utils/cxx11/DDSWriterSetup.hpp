@@ -54,10 +54,11 @@ public:
 
     // Constructor accepting a DDSParticipantSetup for Writer setup
     explicit DDSWriterSetup(
-            std::shared_ptr<DDSParticipantSetup> &p_setup,
+            const std::shared_ptr<DDSParticipantSetup> &p_setup,
             const std::string &topic_name,
             const std::string &qos_profile = "")
-            : _participant(p_setup->participant()),
+            : _owner(p_setup),
+              _participant(p_setup->participant()),
               _async_waitset(p_setup->async_waitset()),
               _topic_name(topic_name),
               _qos_file(p_setup->qos_file_path()),
@@ -69,7 +70,7 @@ public:
             _qos_provider = dds::core::QosProvider(_qos_file);
         }
 
-        // If Topic not already created, create new
+        // Reuse the participant's typed topic if a local endpoint already created it.
         _topic = dds::topic::find<dds::topic::Topic<T>>(
                 _participant,
                 _topic_name);
@@ -80,7 +81,7 @@ public:
                       << std::endl;
         }
 
-        // Create DataWriter
+        // Topic-aware lookup applies any XML overrides for this specific topic.
         std::cout << "Creating Writer..." << std::endl;
 
         if (!_qos_file.empty() && !_qos_profile.empty()) {
@@ -106,7 +107,7 @@ public:
             std::cout << "Setting up status condition for " << _topic_name << std::endl;
             _status_condition = dds::core::cond::StatusCondition(_writer);
             
-            // Enable all writer status events
+            // One StatusCondition covers the four writer statuses handled below.
             _status_condition.enabled_statuses(
                 dds::core::status::StatusMask::publication_matched()
                 | dds::core::status::StatusMask::liveliness_lost()
@@ -119,25 +120,23 @@ public:
             });
             
             // Attach to AsyncWaitSet
-            try {
-                _async_waitset.attach_condition(_status_condition);
-                std::cout << "Attached status condition to AsyncWaitset for " << _topic_name << std::endl;
-            } catch (const std::exception &e) {
-                std::cerr << "Error attaching status condition: " << e.what() << std::endl;
-            }
+            _async_waitset.attach_condition(_status_condition);
             
             // Start the AsyncWaitSet
             _async_waitset.start();
         }
     }
 
-    // Destructor - detach conditions from AsyncWaitSet
+    // Attached handlers capture this wrapper's address.
+    DDSWriterSetup(const DDSWriterSetup&) = delete;
+    DDSWriterSetup& operator=(const DDSWriterSetup&) = delete;
+
     ~DDSWriterSetup()
     {
         try {
             // Detach status condition if it was attached
             if (_status_condition != dds::core::null) {
-                _async_waitset.detach_condition(_status_condition);
+                _owner->detach_and_wait(_status_condition);
                 std::cout << "Detached status condition for " << _topic_name << std::endl;
             }
         } catch (const std::exception &e) {
@@ -156,7 +155,8 @@ public:
         }
 
         std::cout << "Setting publication matched handler for " << _topic_name << std::endl;
-        _publication_matched_callback = handler;
+        std::lock_guard<std::mutex> lock(_handler_mutex);
+        _publication_matched_callback = std::make_shared<decltype(handler)>(std::move(handler));
     }
 
     // Set handler for liveliness lost events
@@ -168,7 +168,8 @@ public:
         }
 
         std::cout << "Setting liveliness lost handler for " << _topic_name << std::endl;
-        _liveliness_lost_callback = handler;
+        std::lock_guard<std::mutex> lock(_handler_mutex);
+        _liveliness_lost_callback = std::make_shared<decltype(handler)>(std::move(handler));
     }
 
     // Set handler for offered deadline missed events
@@ -180,7 +181,8 @@ public:
         }
 
         std::cout << "Setting offered deadline missed handler for " << _topic_name << std::endl;
-        _offered_deadline_missed_callback = handler;
+        std::lock_guard<std::mutex> lock(_handler_mutex);
+        _offered_deadline_missed_callback = std::make_shared<decltype(handler)>(std::move(handler));
     }
 
     // Set handler for offered incompatible QoS events
@@ -192,7 +194,8 @@ public:
         }
 
         std::cout << "Setting offered incompatible QoS handler for " << _topic_name << std::endl;
-        _offered_incompatible_qos_callback = handler;
+        std::lock_guard<std::mutex> lock(_handler_mutex);
+        _offered_incompatible_qos_callback = std::make_shared<decltype(handler)>(std::move(handler));
     }
 
     // Wait indefinitely for a number of DataReaders to match
@@ -233,6 +236,13 @@ public:
     }
 
 private:
+    // Hold a reference to the registered callable for this dispatch only.
+    // Replacing a handler does not interrupt an invocation already in progress.
+    template<typename Callback>
+    Callback snapshot(const Callback& handler) {
+        std::lock_guard<std::mutex> lock(_handler_mutex);
+        return handler;
+    }
 
     // Default handler for publication matched events
     void _default_on_publication_matched()
@@ -283,15 +293,16 @@ private:
         std::cout << "  Last policy: " << status.last_policy_id() << std::endl;
     }
 
-    // Handler that checks which status triggered and dispatches accordingly
+    // Dispatch every changed bit. Custom handlers, like the defaults, should
+    // read the corresponding status to reset its bit on the condition.
     void _on_status_triggered()
     {
         auto status_mask = _writer.status_changes();
         
         // Check if publication matched status triggered
         if ((status_mask & dds::core::status::StatusMask::publication_matched()).any()) {
-            if (_publication_matched_callback) {
-                _publication_matched_callback(_writer);
+            if (auto callback = snapshot(_publication_matched_callback)) {
+                (*callback)(_writer);
             } else {
                 _default_on_publication_matched();
             }
@@ -299,8 +310,8 @@ private:
         
         // Check if liveliness lost status triggered
         if ((status_mask & dds::core::status::StatusMask::liveliness_lost()).any()) {
-            if (_liveliness_lost_callback) {
-                _liveliness_lost_callback(_writer);
+            if (auto callback = snapshot(_liveliness_lost_callback)) {
+                (*callback)(_writer);
             } else {
                 _default_on_liveliness_lost();
             }
@@ -308,8 +319,8 @@ private:
         
         // Check if offered deadline missed status triggered
         if ((status_mask & dds::core::status::StatusMask::offered_deadline_missed()).any()) {
-            if (_offered_deadline_missed_callback) {
-                _offered_deadline_missed_callback(_writer);
+            if (auto callback = snapshot(_offered_deadline_missed_callback)) {
+                (*callback)(_writer);
             } else {
                 _default_on_offered_deadline_missed();
             }
@@ -317,14 +328,16 @@ private:
         
         // Check if offered incompatible QoS status triggered
         if ((status_mask & dds::core::status::StatusMask::offered_incompatible_qos()).any()) {
-            if (_offered_incompatible_qos_callback) {
-                _offered_incompatible_qos_callback(_writer);
+            if (auto callback = snapshot(_offered_incompatible_qos_callback)) {
+                (*callback)(_writer);
             } else {
                 _default_on_offered_incompatible_qos();
             }
         }
     }
 
+    std::shared_ptr<DDSParticipantSetup> _owner;
+    std::mutex _handler_mutex;
     dds::domain::DomainParticipant _participant = dds::core::null;
 
     // Async Waitset - reference to the one owned by DDSParticipantSetup
@@ -339,10 +352,10 @@ private:
     const std::string _qos_profile;
 
     // Registered status callbacks
-    PublicationMatchedFunction _publication_matched_callback;
-    LivelinessLostFunction _liveliness_lost_callback;
-    OfferedDeadlineMissedFunction _offered_deadline_missed_callback;
-    OfferedIncompatibleQosFunction _offered_incompatible_qos_callback;
+    std::shared_ptr<PublicationMatchedFunction> _publication_matched_callback;
+    std::shared_ptr<LivelinessLostFunction> _liveliness_lost_callback;
+    std::shared_ptr<OfferedDeadlineMissedFunction> _offered_deadline_missed_callback;
+    std::shared_ptr<OfferedIncompatibleQosFunction> _offered_incompatible_qos_callback;
 };
 
 #endif  // DDS_WRITER_SETUP_HPP
