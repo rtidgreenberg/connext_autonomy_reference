@@ -44,6 +44,9 @@ Dear PyGui-based DDS field viewer.
 
 Use `rti_view` when you want to browse a domain by process/participant, select one writer topic, select one DynamicData field, and show that field as message data or a live plot.
 
+In direct-view mode, an unavailable topic, missing field, or nonnumeric plot
+selection prints a diagnostic to stderr and exits with status 1.
+
 ```bash
 ./tools/rti_view/run_rti_view.sh -d 0
 ./tools/rti_view/run_rti_view.sh -d 0 -t Telemetry -f position.x -m plot --history 30 --direct-view
@@ -59,6 +62,8 @@ Related docs:
 Textual-based DDS monitoring and inspection tool.
 
 Use RTI Spy when you want a terminal UI for discovery, endpoint inspection, DynamicData topic monitoring, QoS reference behavior, or Distributed Logger support.
+
+Use a finite, nonnegative `--scan-timeout` and a finite, positive `--interval`.
 
 ```bash
 ./tools/rti_spy/run_rtispy.sh --domain 1
@@ -78,6 +83,8 @@ sudo ./tools/optimize_socket_buffers.sh
 ```
 
 This sets `rmem_max` and `wmem_max` to 10 MB for improved UDP performance.
+It also sets the default receive and send buffers to 64 KiB. It stops on the
+first failed setting; earlier settings are not rolled back.
 
 ## RTI License
 
@@ -103,6 +110,9 @@ a domain and reports why communication fails - blind spots in our own config,
 participant/endpoint discovery gaps, unresolvable remote types, QoS
 incompatibility between live endpoints, and member-level deserialization failures.
 Produces a shareable plain-text report.
+
+Saving multiple reports from the TUI in the same second preserves each file
+with a numbered suffix when needed.
 
 ```bash
 ./tools/rti_doctor/run_rti_doctor.sh                      # interactive TUI
