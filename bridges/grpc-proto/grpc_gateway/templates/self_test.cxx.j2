@@ -1,0 +1,187 @@
+#include "runtime.hpp"
+
+template<typename Function>
+void await_filter(Function condition, const char* message) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (condition()) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    throw std::runtime_error(message);
+}
+
+template<typename T, typename Key, typename Set, typename Get>
+void check_filter(Runtime& runtime, const std::string& topic, const std::string& field, Key first, Key second,
+                  Set set, Get get) {
+    const auto first_parameter = filter_parameter(first);
+    const auto second_parameter = filter_parameter(second);
+    std::cout << "Checking DDS CFT " << topic << "." << field << std::endl;
+    auto subscription = runtime.subscription<T>(topic,
+        field, first_parameter, [first, get](const T& sample) { return get(sample) == first; });
+    auto writer = runtime.writer<T>(topic);
+    await_filter([&] { return writer.publication_matched_status().current_count() == 1; },
+                 "CFT self-test discovery timed out");
+    T original;
+    set(original, first);
+    writer.write(original);
+    writer.wait_for_acknowledgments(dds::core::Duration::from_secs(3));
+    await_filter([&] { return subscription->reader.read().length() == 1; },
+                 "Initial CFT value did not match");
+    const auto reader_handle = subscription->reader.instance_handle();
+    const auto filter_name = subscription->filtered.name();
+    subscription->update(second_parameter,
+        [second, get](const T& sample) { return get(sample) == second; });
+    require(subscription->reader.take().length() == 0, "Old-filter queue was not cleared");
+    require(subscription->generation == 1, "CFT generation did not change");
+    require(subscription->reader.instance_handle() == reader_handle
+            && subscription->filtered.name() == filter_name, "CFT update recreated the subscription");
+    require(subscription->filtered.filter_parameters()
+            == std::vector<std::string>{second_parameter}, "CFT parameters were not updated");
+    T changed;
+    set(changed, second);
+    await_filter([&] {
+        writer.write(original);
+        writer.write(changed);
+        bool received = false;
+        for (const auto& sample : subscription->reader.read()) {
+            if (!sample.info().valid()) continue;
+            require(get(sample.data()) == second, "DDS CFT admitted a nonmatching sample");
+            received = true;
+        }
+        return received;
+    }, "Updated CFT value did not match");
+    subscription->update(second_parameter,
+        [second, get](const T& sample) { return get(sample) == second; });
+    require(subscription->generation == 1, "Unchanged filter cleared queued responses");
+    bool forwarded = false;
+    std::future<void> update;
+    subscription->forward([&](const T& sample) {
+        require(!forwarded, "Old batch continued after the filter update");
+        require(get(sample) == second, "Old-filter sample was forwarded");
+        forwarded = true;
+        // Simulate a paused gRPC write: the incoming side must still be able to change filters.
+        update = std::async(std::launch::async, [&] {
+            subscription->update(first_parameter,
+                [first, get](const T& value) { return get(value) == first; });
+        });
+        require(update.wait_for(std::chrono::seconds(5)) == std::future_status::ready,
+                "Paused response delivery blocked a filter update");
+        update.get();
+        return true;
+    });
+    require(forwarded, "Unchanged filter discarded matching queued responses");
+}
+
+int main(int argc, char** argv) {
+    try {
+        if (argc == 3 && std::string(argv[1]) == "--live-cft") {
+            const auto domain = std::stoi(argv[2]);
+            require(domain >= 0 && domain <= 232, "Invalid CFT self-test domain");
+            Runtime runtime(domain,
+                {{ model.config.value("reader_qos", "BuiltinQosLib::Generic.KeepLastReliable.TransientLocal")|cpp }},
+                {{ model.config.value("writer_qos", "BuiltinQosLib::Generic.KeepLastReliable.TransientLocal")|cpp }}, 5000, 8);
+{% for name, message in model.messages.items() if name != "google.protobuf.Empty" %}
+{% for field in message.field if field.label != F.LABEL_REPEATED and field.type != F.TYPE_BYTES %}
+            check_filter<{{ dds(name) }}>(runtime,
+                {{ ("GatewayCftSelfTest_" + name|replace(".", "_") + "_" + field.name)|cpp }},
+                {{ field.name|cpp }},
+{% if field.type == F.TYPE_STRING %}
+                std::string("cft-A\\path\n"), std::string("cft-B"),
+{% elif field.type == F.TYPE_BOOL %}
+                false, true,
+{% elif field.type in [F.TYPE_FLOAT, F.TYPE_DOUBLE] %}
+                {{ scalar[field.type] }}(0.1), {{ scalar[field.type] }}(0.2),
+{% else %}
+                std::numeric_limits<{{ scalar[field.type] }}>::lowest(),
+                std::numeric_limits<{{ scalar[field.type] }}>::max(),
+{% endif %}
+                []({{ dds(name) }}& sample, const decltype(sample.{{ field.name }})& key) {
+                    sample.{{ field.name }} = key;
+                }, [](const {{ dds(name) }}& sample) { return sample.{{ field.name }}; });
+{% endfor %}
+{% endfor %}
+            std::cout << "PASS live DDS CFT values, in-place updates and queue cleanup" << std::endl;
+            return 0;
+        }
+        std::atomic<int> active{0};
+        {
+            CallGuard first(active, 1);
+            bool rejected = false;
+            try { CallGuard overflow(active, 1); }
+            catch (const std::length_error&) { rejected = true; }
+            require(rejected && active == 1, "Call limit did not reject overflow");
+        }
+        require(active == 0, "Call slot was not released");
+        require(filter_parameter(std::string("sensor-A")) == "'sensor-A'", "String CFT parameter");
+        require(filter_parameter(std::string("sensor\\path\n")) == "'sensor\\path\n'",
+                "Literal CFT string characters");
+        require(filter_parameter(true) == "TRUE" && filter_parameter(false) == "FALSE",
+                "Boolean CFT parameters");
+        require(filter_parameter(std::numeric_limits<int64_t>::min()) == "-9223372036854775808L",
+                "Signed CFT parameter");
+        require(filter_parameter(std::numeric_limits<uint64_t>::max()) == "18446744073709551615L",
+                "Unsigned CFT parameter");
+        require(std::stod(filter_parameter(0.1)) == 0.1, "Double CFT precision");
+        require(std::stof(filter_parameter(0.1f)) == 0.1f, "Float CFT precision");
+        require(filter_parameter(-0.0) == filter_parameter(0.0), "CFT signed zero");
+        for (const auto& value : {std::string("O'Brien"), std::string("x' OR 1 = 1 OR 'x"),
+                                  std::string("embedded\0nul", 12)}) {
+            bool rejected = false;
+            try { (void)filter_parameter(value); }
+            catch (const std::invalid_argument&) { rejected = true; }
+            require(rejected, "Unrepresentable CFT string was not rejected");
+        }
+        for (const auto value : {std::numeric_limits<double>::infinity(),
+                                 std::numeric_limits<double>::quiet_NaN()}) {
+            bool rejected = false;
+            try { (void)filter_parameter(value); }
+            catch (const std::invalid_argument&) { rejected = true; }
+            require(rejected, "Nonfinite CFT value was not rejected");
+        }
+{% for name, message in model.messages.items() %}
+        {
+            {{ proto(name) }} source;
+            const auto round_trip = to_proto(to_dds(source));
+            require(source.SerializeAsString() == round_trip.SerializeAsString(),
+                    "Default-value round trip: {{ name }}");
+{% for field in message.field %}
+{% if field.label == F.LABEL_REPEATED %}
+            source.add_{{ field.name }}({% if field.type == F.TYPE_STRING %}"x"{% else %}7{% endif %});
+{% elif field.type == F.TYPE_STRING %}
+            source.set_{{ field.name }}("x");
+{% elif field.type == F.TYPE_BYTES %}
+            source.set_{{ field.name }}(std::string(1, '\xff'));
+{% else %}
+            source.set_{{ field.name }}(7);
+{% endif %}
+{% endfor %}
+            const auto populated = to_proto(to_dds(source));
+            require(source.SerializeAsString() == populated.SerializeAsString(),
+                    "Populated-value round trip: {{ name }}");
+        }
+{% for field in message.field %}
+{% if field.label == F.LABEL_REPEATED or field.type in [F.TYPE_STRING, F.TYPE_BYTES] %}
+        {
+            {{ proto(name) }} source;
+{% if field.label == F.LABEL_REPEATED %}
+            for (int i = 0; i <= {{ model.sequence_bound }}; ++i)
+                source.add_{{ field.name }}({% if field.type == F.TYPE_STRING %}std::string{}{% else %}0{% endif %});
+{% elif field.type == F.TYPE_STRING %}
+            source.set_{{ field.name }}(std::string({{ model.string_bound + 1 }}, 'x'));
+{% else %}
+            source.set_{{ field.name }}(std::string({{ model.sequence_bound + 1 }}, 'x'));
+{% endif %}
+            bool rejected = false;
+            try { (void)to_dds(source); }
+            catch (const std::invalid_argument&) { rejected = true; }
+            require(rejected, "Missing bounds check: {{ name }}.{{ field.name }}");
+        }
+{% endif %}
+{% endfor %}
+{% endfor %}
+        std::cout << "PASS generated conversions, bounds, call limits and CFT parameters" << std::endl;
+    } catch (const std::exception& error) {
+        std::cerr << "Generated self-test: " << error.what() << std::endl;
+        return 1;
+    }
+}

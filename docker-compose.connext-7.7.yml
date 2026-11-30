@@ -21,6 +21,8 @@ services:
     container_name: connext-7.7
     init: true
     network_mode: host
+    mem_limit: ${CONNEXT_MEMORY_LIMIT:-10g}
+    memswap_limit: ${CONNEXT_MEMORY_SWAP_LIMIT:-12g}
     stdin_open: true
     tty: true
     working_dir: /workspace
@@ -33,3 +35,9 @@ services:
     volumes:
       - ${CONNEXT_SHARED_DIR:-./shared}:/shared
       - ${CONNEXT_WORKSPACE_DIR:-.}:/workspace:ro
+
+  grpc-published:
+    extends: connext
+    profiles: [grpc-published]
+    container_name: connext-grpc-published
+    network_mode: bridge

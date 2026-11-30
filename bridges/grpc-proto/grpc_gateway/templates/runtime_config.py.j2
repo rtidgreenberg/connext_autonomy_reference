@@ -1,0 +1,21 @@
+"""Runtime settings shared by generated Python helpers; no setup-package dependency."""
+import os
+import re
+
+DEFAULTS = {{ model.config.defaults }}
+SETTINGS = {{ runtime_defaults }}
+
+
+def setting(name):
+    value = SETTINGS[name]
+    seen = set()
+    variables = {**DEFAULTS, **os.environ}
+    for _ in range(32):
+        if not re.search(r"\$\(([A-Za-z_][A-Za-z0-9_]*)\)", value):
+            return value
+        if value in seen:
+            raise ValueError(f"Cyclic runtime setting: {name}")
+        seen.add(value)
+        value = re.sub(r"\$\(([A-Za-z_][A-Za-z0-9_]*)\)",
+                       lambda match: variables[match.group(1)], value)
+    raise ValueError(f"Runtime setting expansion too deeply nested: {name}")

@@ -1,0 +1,45 @@
+{% for name, message in model.messages.items() -%}
+inline {{ dds(name) }} to_dds(const {{ proto(name) }}& source) {
+    {{ dds(name) }} target;
+{% for field in message.field -%}
+{% set member = field.name -%}
+{% if field.type == F.TYPE_BYTES %}
+    require(source.{{ member }}().size() <= {{ model.sequence_bound }}, "bytes bound: {{ member }}");
+    target.{{ member }}.resize(source.{{ member }}().size());
+    std::copy(source.{{ member }}().begin(), source.{{ member }}().end(), target.{{ member }}.begin());
+{% elif field.label == F.LABEL_REPEATED %}
+    require(source.{{ member }}_size() <= {{ model.sequence_bound }}, "sequence bound: {{ member }}");
+{% if field.type == F.TYPE_STRING %}
+    for (const auto& value : source.{{ member }}())
+        require(value.size() <= {{ model.string_bound }} && value.find('\0') == std::string::npos,
+                "string bound/NUL: {{ member }}");
+{% endif %}
+    target.{{ member }}.resize(source.{{ member }}_size());
+    std::copy(source.{{ member }}().begin(), source.{{ member }}().end(), target.{{ member }}.begin());
+{% else %}
+{% if field.type == F.TYPE_STRING %}
+    require(source.{{ member }}().size() <= {{ model.string_bound }}
+            && source.{{ member }}().find('\0') == std::string::npos, "string bound/NUL: {{ member }}");
+{% endif %}
+    target.{{ member }} = source.{{ member }}();
+{% endif -%}
+{% endfor %}
+    return target;
+}
+
+inline {{ proto(name) }} to_proto(const {{ dds(name) }}& source) {
+    {{ proto(name) }} target;
+{% for field in message.field -%}
+{% set member = field.name -%}
+{% if field.type == F.TYPE_BYTES %}
+    target.set_{{ member }}(std::string(source.{{ member }}.begin(), source.{{ member }}.end()));
+{% elif field.label == F.LABEL_REPEATED %}
+    for (const auto& value : source.{{ member }}) target.add_{{ member }}(value);
+{% else %}
+    target.set_{{ member }}(source.{{ member }});
+{% endif -%}
+{% endfor %}
+    return target;
+}
+
+{% endfor %}

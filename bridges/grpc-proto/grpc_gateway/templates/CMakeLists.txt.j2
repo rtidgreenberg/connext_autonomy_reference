@@ -1,0 +1,55 @@
+# Generated CMake project for the standalone gRPC / DDS bridge and self-tests.
+cmake_minimum_required(VERSION 3.16)
+project(GeneratedGrpcGateway LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 14)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+list(APPEND CMAKE_MODULE_PATH "$ENV{NDDSHOME}/resource/cmake")
+find_package(RTIConnextDDS "7.7.0" REQUIRED COMPONENTS core messaging_api)
+find_package(Protobuf REQUIRED)
+find_package(gRPC CONFIG REQUIRED)
+
+set(PROTO_FILES
+{% for source in model.sources %}
+    "${CMAKE_CURRENT_SOURCE_DIR}/proto/{{ source }}"
+{% endfor %}
+)
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/proto")
+foreach(SOURCE IN LISTS PROTO_FILES)
+    file(RELATIVE_PATH RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/proto" "${SOURCE}")
+    string(REGEX REPLACE "\\.proto$" "" BASE "${RELATIVE}")
+    list(APPEND PROTO_CPP "${CMAKE_CURRENT_BINARY_DIR}/proto/${BASE}.pb.cc"
+                          "${CMAKE_CURRENT_BINARY_DIR}/proto/${BASE}.grpc.pb.cc")
+    add_custom_command(
+        OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/proto/${BASE}.pb.cc"
+               "${CMAKE_CURRENT_BINARY_DIR}/proto/${BASE}.pb.h"
+               "${CMAKE_CURRENT_BINARY_DIR}/proto/${BASE}.grpc.pb.cc"
+               "${CMAKE_CURRENT_BINARY_DIR}/proto/${BASE}.grpc.pb.h"
+        COMMAND protobuf::protoc "--proto_path=${CMAKE_CURRENT_SOURCE_DIR}/proto"
+            "--cpp_out=${CMAKE_CURRENT_BINARY_DIR}/proto"
+            "--grpc_out=${CMAKE_CURRENT_BINARY_DIR}/proto"
+            "--plugin=protoc-gen-grpc=$<TARGET_FILE:gRPC::grpc_cpp_plugin>"
+            "${SOURCE}"
+        DEPENDS ${PROTO_FILES} VERBATIM)
+endforeach()
+add_library(gateway_types STATIC ${PROTO_CPP}
+    dds/cxx/model.cxx dds/cxx/modelPlugin.cxx
+{% if unary %}
+    dds/cxx/gateway_services.cxx dds/cxx/gateway_servicesPlugin.cxx
+{% endif %}
+)
+set_target_properties(gateway_types PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(gateway_types PUBLIC
+    "${CMAKE_CURRENT_BINARY_DIR}/proto" "${CMAKE_CURRENT_SOURCE_DIR}/dds/cxx")
+target_link_libraries(gateway_types PUBLIC protobuf::libprotobuf gRPC::grpc++
+    RTIConnextDDS::cpp2_api RTIConnextDDS::messaging_cpp2_api)
+add_executable(grpc_dds_bridge src/gateway.cxx)
+target_link_libraries(grpc_dds_bridge PRIVATE gateway_types)
+{% if unary %}
+add_executable(example_service src/example_service.cxx)
+target_include_directories(example_service PRIVATE src)
+target_link_libraries(example_service PRIVATE gateway_types)
+{% endif %}
+enable_testing()
+add_executable(gateway_self_test src/self_test.cxx)
+target_link_libraries(gateway_self_test PRIVATE gateway_types)
+add_test(NAME generated_conversions COMMAND gateway_self_test)

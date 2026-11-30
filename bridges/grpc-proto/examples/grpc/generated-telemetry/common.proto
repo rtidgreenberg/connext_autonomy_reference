@@ -1,0 +1,21 @@
+syntax = "proto3";
+package plant;
+
+message Measurement {
+  string device_id = 1;
+  int32 value = 2;
+  repeated double samples = 3;
+  bytes payload = 4;
+}
+
+message Selection {
+  string device_id = 1;
+}
+
+message EchoRequest {
+  int32 value = 1;
+}
+
+message EchoResponse {
+  int32 value = 1;
+}

@@ -1,0 +1,62 @@
+#include "runtime.hpp"
+
+namespace {
+volatile std::sig_atomic_t running = 1;
+int delay_ms = 0;
+bool fail_calls = false;
+void stop(int) { running = 0; }
+{% for service in services %}
+{% set operations = unary|selectattr("service", "equalto", service)|list %}
+{% if operations %}
+class Example_{{ service|replace(".", "_") }} : public {{ operations[0].interface }} {
+public:
+{% for method in operations %}
+    {{ dds(method.response) }} {{ method.name }}(const {{ dds(method.request) }}& input) override {
+        std::cout << "DDS_RPC_REQUEST {{ method.full_name }}" << std::endl;
+        std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
+        if (fail_calls) throw std::runtime_error("Injected diagnostic service failure");
+        {{ dds(method.response) }} result;
+{% for field in model.messages[method.response].field %}
+{% for source in model.messages[method.request].field if source.name == field.name and source.type == field.type and source.label == field.label %}
+        result.{{ field.name }} = input.{{ source.name }};
+{% endfor %}
+{% endfor %}
+        return result;
+    }
+{% endfor %}
+};
+{% endif %}
+{% endfor %}
+}
+
+int main(int argc, char** argv) {
+    try {
+        const int domain = argc > 1 ? std::stoi(argv[1]) : 0;
+        require(domain >= 0 && domain <= 232, "Domain must be in [0,232]");
+        delay_ms = argc > 2 ? std::stoi(argv[2]) : 0;
+        require(delay_ms >= 0 && delay_ms <= 60000, "Diagnostic delay must be in [0,60000] ms");
+        require(argc <= 4 && (argc < 4 || std::string(argv[3]) == "fail"),
+                "Usage: example_service [DOMAIN [DELAY_MS [fail]]]");
+        fail_calls = argc == 4;
+        dds::domain::DomainParticipant participant(domain);
+        dds::rpc::Server server(dds::rpc::ServerParams{});
+{% for service in services %}
+{% set operations = unary|selectattr("service", "equalto", service)|list %}
+{% if operations %}
+        auto implementation_{{ service|replace(".", "_") }} = std::make_shared<Example_{{ service|replace(".", "_") }}>();
+{% for method in operations|unique(attribute="service_name") %}
+        dds::rpc::ServiceParams params_{{ method.interface }}_{{ loop.index }}(participant);
+        params_{{ method.interface }}_{{ loop.index }}.service_name({{ method.service_name|cpp }});
+        {{ method.interface }}Service endpoint_{{ method.interface }}_{{ loop.index }}(
+            implementation_{{ service|replace(".", "_") }}, server, params_{{ method.interface }}_{{ loop.index }});
+{% endfor %}
+{% endif %}
+{% endfor %}
+        std::signal(SIGINT, stop); std::signal(SIGTERM, stop);
+        std::cout << "EXAMPLE_SERVICE_READY domain=" << domain << std::endl;
+        while (running) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    } catch (const std::exception& error) {
+        std::cerr << "Example service: " << error.what() << std::endl;
+        return 1;
+    }
+}
