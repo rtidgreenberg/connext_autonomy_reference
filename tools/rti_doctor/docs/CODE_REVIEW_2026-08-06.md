@@ -198,16 +198,16 @@ headless path raise `NameError` after the full sweep completes.**
 
 Confirmed.
 
-[`__main__.py:9`](rti_doctor/__main__.py#L9) imports
+[`__main__.py:9`](../rti_doctor/__main__.py#L9) imports
 `compat, discovery, domain_scan, engine, records, report, wire` — not
 `topology`. The only `topology` import is function-local at
-[`__main__.py:306`](rti_doctor/__main__.py#L306), inside `run_headless_topic`,
+[`__main__.py:306`](../rti_doctor/__main__.py#L306), inside `run_headless_topic`,
 where it is never used. A function-local `import` binds a **local**, never a
 module global. So both remaining uses resolve against a global that does not
 exist:
 
-* [`__main__.py:378`](rti_doctor/__main__.py#L378) — `run_headless_all`
-* [`__main__.py:419`](rti_doctor/__main__.py#L419) — `run_headless_domain`
+* [`__main__.py:378`](../rti_doctor/__main__.py#L378) — `run_headless_all`
+* [`__main__.py:419`](../rti_doctor/__main__.py#L419) — `run_headless_domain`
 
 Verified by AST analysis of the module: after collecting module-level imports,
 function-level imports, parameters, assignment targets and builtins, `topology`
@@ -229,7 +229,7 @@ path with **zero** test coverage: no test in `test/` invokes `--all` or
 returns nothing).
 
 Fix: add `topology` to the module-scope import at
-[`__main__.py:9`](rti_doctor/__main__.py#L9) and delete it from the local import
+[`__main__.py:9`](../rti_doctor/__main__.py#L9) and delete it from the local import
 at line 306.
 
 ### H2
@@ -240,16 +240,16 @@ them, and the system scan now walks those dicts O(E²) times per refresh.**
 Confirmed.
 
 `DiscoveryRegistry`'s docstring
-([`discovery.py:18-25`](rti_doctor/discovery.py#L18-L25)) claims "every consumer
+([`discovery.py:18-25`](../rti_doctor/discovery.py#L18-L25)) claims "every consumer
 takes a snapshot via the list/dict copies below, so no explicit lock is needed".
 That is true of `participant_list()` and `endpoint_list()`, which wrap
 `list(...)` — a single atomic C-level operation. It is **not** true of:
 
-* [`writers()`](rti_doctor/discovery.py#L83-L84)
-* [`readers()`](rti_doctor/discovery.py#L86-L87)
-* [`endpoints_for()`](rti_doctor/discovery.py#L89-L90)
-* [`endpoints_on_topic()`](rti_doctor/discovery.py#L92-L93)
-* [`topic_names()`](rti_doctor/discovery.py#L106-L107)
+* [`writers()`](../rti_doctor/discovery.py#L83-L84)
+* [`readers()`](../rti_doctor/discovery.py#L86-L87)
+* [`endpoints_for()`](../rti_doctor/discovery.py#L89-L90)
+* [`endpoints_on_topic()`](../rti_doctor/discovery.py#L92-L93)
+* [`topic_names()`](../rti_doctor/discovery.py#L106-L107)
 
 Each is a Python-level comprehension over `self.endpoints.values()`, which
 raises `RuntimeError: dictionary changed size during iteration` if the dict
@@ -258,22 +258,22 @@ gains or loses a key mid-walk.
 Three writers mutate that dict concurrently:
 
 1. **Connext receive threads** — `_drain_endpoints`
-   ([`discovery.py:333-340`](rti_doctor/discovery.py#L333-L340)) calls
+   ([`discovery.py:333-340`](../rti_doctor/discovery.py#L333-L340)) calls
    `upsert_endpoint` / `remove_endpoint` from the builtin listener callbacks.
 2. **The Textual event-loop thread** — `RTIDoctorApp._refresh`
-   ([`app.py:35-38`](rti_doctor/app.py#L35-L38)) is registered as a *synchronous*
-   `set_interval` callback at [`app.py:33`](rti_doctor/app.py#L33) and calls
+   ([`app.py:35-38`](../rti_doctor/app.py#L35-L38)) is registered as a *synchronous*
+   `set_interval` callback at [`app.py:33`](../rti_doctor/app.py#L33) and calls
    `refresh_participants`, whose removal loop
-   ([`discovery.py:460-461`](rti_doctor/discovery.py#L460-L461) →
-   [`remove_participant`, `discovery.py:68-73`](rti_doctor/discovery.py#L68-L73))
+   ([`discovery.py:460-461`](../rti_doctor/discovery.py#L460-L461) →
+   [`remove_participant`, `discovery.py:68-73`](../rti_doctor/discovery.py#L68-L73))
    pops endpoints. Default interval: 2 seconds.
 3. **The `asyncio.to_thread` worker** — every `session.system_scan()`.
 
 This was **T3** on 2026-08-04, then rated as widened by `topology.snapshot`.
 It is materially worse now. One `system_scan.scan()` walks the endpoint dict:
 
-* once for `registry.endpoint_list()` ([`system_scan.py:76`](rti_doctor/system_scan.py#L76)) — safe,
-* once for `registry.writers()` ([`system_scan.py:94`](rti_doctor/system_scan.py#L94)) — unsafe,
+* once for `registry.endpoint_list()` ([`system_scan.py:76`](../rti_doctor/system_scan.py#L76)) — safe,
+* once for `registry.writers()` ([`system_scan.py:94`](../rti_doctor/system_scan.py#L94)) — unsafe,
 * once per participant via `check_no_endpoints` → `endpoints_for()`,
 * **once per endpoint** via `check_type_name_conflict` → `endpoints_on_topic()`,
 * **once per writer** via `check_assignability` → `endpoints_on_topic()`,
@@ -283,7 +283,7 @@ It is materially worse now. One `system_scan.scan()` walks the endpoint dict:
 That is O(E²) unsafe iterations per scan, against a mutator firing every 2
 seconds on the UI thread plus whatever discovery traffic arrives. `run_checks`
 catches the exception per check
-([`checks/__init__.py:47-59`](rti_doctor/checks/__init__.py#L47-L59)) and
+([`checks/__init__.py:47-59`](../rti_doctor/checks/__init__.py#L47-L59)) and
 converts it into an `internal.check_failed` INFO — so the user does not see a
 crash, they see a scan that silently drops findings and reports "0 Errors" on a
 domain that has them. `topology.snapshot` is *not* inside `run_checks` and will
@@ -299,9 +299,9 @@ endpoints from the registry.**
 
 Confirmed.
 
-[`refresh_participants`](rti_doctor/discovery.py#L410-L461) builds `live_keys`
+[`refresh_participants`](../rti_doctor/discovery.py#L410-L461) builds `live_keys`
 from the participants it successfully read, then at
-[`discovery.py:460-461`](rti_doctor/discovery.py#L460-L461):
+[`discovery.py:460-461`](../rti_doctor/discovery.py#L460-L461):
 
 ```python
 for key in set(registry.participants) - live_keys:
@@ -309,7 +309,7 @@ for key in set(registry.participants) - live_keys:
 ```
 
 But the read is guarded at
-[`discovery.py:420-424`](rti_doctor/discovery.py#L420-L424):
+[`discovery.py:420-424`](../rti_doctor/discovery.py#L420-L424):
 
 ```python
 try:
@@ -323,7 +323,7 @@ A `continue` there skips `live_keys.add(record.key)`. The participant is still
 *live* — its handle was returned by `discovered_participants()` on the same
 call — but because one field read raised, it is treated as departed and
 `remove_participant` pops it **and every endpoint whose `participant_key`
-matches** ([`discovery.py:68-73`](rti_doctor/discovery.py#L68-L73)).
+matches** ([`discovery.py:68-73`](../rti_doctor/discovery.py#L68-L73)).
 
 This is the same defect class as M6 (batch isolation) from 2026-08-04, which was
 fixed for `_drain_endpoints` and missed here. The consequence is worse: a
@@ -351,16 +351,16 @@ get reported under a writer-correlated scope line.**
 Confirmed.
 
 `_correlate` sets `result.correlated = True` at
-[`probe.py:276`](rti_doctor/probe.py#L276) and never sets it back to False on
+[`probe.py:276`](../rti_doctor/probe.py#L276) and never sets it back to False on
 any of its three `return None` paths
-([`probe.py:253`](rti_doctor/probe.py#L253),
-[`:257`](rti_doctor/probe.py#L257),
-[`:274`](rti_doctor/probe.py#L274)).
+([`probe.py:253`](../rti_doctor/probe.py#L253),
+[`:257`](../rti_doctor/probe.py#L257),
+[`:274`](../rti_doctor/probe.py#L274)).
 
 The probe loop calls `_correlate` once per poll iteration
-([`probe.py:338`](rti_doctor/probe.py#L338)) and
+([`probe.py:338`](../rti_doctor/probe.py#L338)) and
 `_snapshot_statuses` calls it once more, last, as the authoritative reading
-([`probe.py:384`](rti_doctor/probe.py#L384)). So:
+([`probe.py:384`](../rti_doctor/probe.py#L384)). So:
 
 1. Iteration 1 resolves every matched publication → `correlated = True`.
 2. A later iteration — or the final `_snapshot_statuses` call — sees one
@@ -368,28 +368,28 @@ The probe loop calls `_correlate` once per poll iteration
    `if not target and unreadable: return None` bail-out, and returns None.
 3. `_snapshot_statuses` falls back to the **topic-wide**
    `subscription_matched.current_count`
-   ([`probe.py:386-388`](rti_doctor/probe.py#L386-L388)) — correct.
+   ([`probe.py:386-388`](../rti_doctor/probe.py#L386-L388)) — correct.
 4. But `correlated` is still `True`, and `matched_other_count` /
    `matched_unreadable_count` still hold values from step 1.
 
 Every downstream consumer then reads a writer-scoped answer off topic-wide data:
 
-* `_scope_text` ([`checks/probe_match.py:60-75`](rti_doctor/checks/probe_match.py#L60-L75))
+* `_scope_text` ([`checks/probe_match.py:60-75`](../rti_doctor/checks/probe_match.py#L60-L75))
   prints *"Scope: the selected writer, correlated by publication handle; it is
   the only writer this reader matched"* over a topic-wide count.
 * `check_incompatible_qos`'s `attributable` test
-  ([`checks/probe_match.py:134-135`](rti_doctor/checks/probe_match.py#L134-L135))
+  ([`checks/probe_match.py:134-135`](../rti_doctor/checks/probe_match.py#L134-L135))
   can be True on stale counters, promoting `match.incompatible_qos_topic` (WARN,
   deliberately non-suppressing) to `match.incompatible_qos` (ERROR, a registered
   explainer for `match.none` and `data.silent`). A stale True therefore
   suppresses a real symptom **and** flips the process exit code to 1.
-* `check_matched` ([`checks/probe_match.py:209`](rti_doctor/checks/probe_match.py#L209))
+* `check_matched` ([`checks/probe_match.py:209`](../rti_doctor/checks/probe_match.py#L209))
   titles the finding "Reader matched **the writer**" instead of "a writer on
   this topic".
 
 This is the same class of over-claim as the three regressions corrected in
 `d5d457d` — the comment at
-[`probe.py:277-283`](rti_doctor/probe.py#L277-L283) explains at length that
+[`probe.py:277-283`](../rti_doctor/probe.py#L277-L283) explains at length that
 `matched_other_count` must be present-tense rather than a running max, but
 `correlated` itself was left as a latch.
 
@@ -405,27 +405,27 @@ type never resolves becomes an ERROR titled "for this writer".**
 
 Confirmed (wording); Confirmed (conditional) on the ERROR volume.
 
-[`system_scan.py:80-87`](rti_doctor/system_scan.py#L80-L87) runs
+[`system_scan.py:80-87`](../rti_doctor/system_scan.py#L80-L87) runs
 `type_compat.check_type_state` for **every** endpoint in the registry, readers
 included. `check_assignability` is correctly gated on `endpoint.is_writer`
-([`system_scan.py:88-89`](rti_doctor/system_scan.py#L88-L89)), and
+([`system_scan.py:88-89`](../rti_doctor/system_scan.py#L88-L89)), and
 `check_representation` self-gates
-([`type_compat.py:286-287`](rti_doctor/checks/type_compat.py#L286-L287)) — but
+([`type_compat.py:286-287`](../rti_doctor/checks/type_compat.py#L286-L287)) — but
 `check_type_state` does neither.
 
 Two consequences:
 
 1. **Certain**: the UNAVAILABLE branch is titled *"No type information available
-   for this writer"* ([`type_compat.py:96`](rti_doctor/checks/type_compat.py#L96)),
+   for this writer"* ([`type_compat.py:96`](../rti_doctor/checks/type_compat.py#L96)),
    and its remedy talks about "enable full type propagation on the publisher"
    and "upgrade the publisher to Fast DDS 3.6.2"
-   ([`type_compat.py:81-90`](rti_doctor/checks/type_compat.py#L81-L90)). Pointed
+   ([`type_compat.py:81-90`](../rti_doctor/checks/type_compat.py#L81-L90)). Pointed
    at a DataReader, that names the wrong entity and sends the operator to the
    wrong side of the system.
 2. **Conditional**: it is ERROR severity. Whether Doctor resolves a *remote
    reader's* type depends on TypeLookup behaviour — `request_types_filter = "*"`
    makes Connext request unknown remote types
-   ([`discovery.py:229-234`](rti_doctor/discovery.py#L229-L234)), but a peer
+   ([`discovery.py:229-234`](../rti_doctor/discovery.py#L229-L234)), but a peer
    that does not serve reader-side TypeObjects leaves every one of its readers
    at UNAVAILABLE. On such a domain the Issues view reports one ERROR per
    reader, which is exactly the noise the ladder's suppression rules exist to
@@ -455,27 +455,27 @@ Confirmed.
 
 `_annotate` unconditionally sets `endpoint_key`, `writer_key`/`reader_key` and
 `participant_key` on every finding returned from the endpoint loop
-([`system_scan.py:136-145`](rti_doctor/system_scan.py#L136-L145)), and
+([`system_scan.py:136-145`](../rti_doctor/system_scan.py#L136-L145)), and
 `_issue_key` folds all four into the issue identity
-([`system_scan.py:190-200`](rti_doctor/system_scan.py#L190-L200)). Two checks in
+([`system_scan.py:190-200`](../rti_doctor/system_scan.py#L190-L200)). Two checks in
 the endpoint loop return findings that are *not* about that endpoint:
 
 * `check_type_name_conflict`
-  ([`type_compat.py:114-148`](rti_doctor/checks/type_compat.py#L114-L148)) is a
+  ([`type_compat.py:114-148`](../rti_doctor/checks/type_compat.py#L114-L148)) is a
   statement about the **topic**. Its evidence carries `topic_name` and
   `type_names` only. Run once per endpoint on a topic with one writer and one
   reader disagreeing about the type name, it produces two findings with two
   distinct issue keys → **two identical ERROR issues**, and the Issues screen
   counts them twice.
 * `check_locators`'s "No unicast locators advertised" branch
-  ([`static_discovery.py:138-148`](rti_doctor/checks/static_discovery.py#L138-L148))
+  ([`static_discovery.py:138-148`](../rti_doctor/checks/static_discovery.py#L138-L148))
   falls back to `participant.default_unicast_locators`, so it is a statement
   about the **participant**. A participant with ten endpoints and no locators
   yields ten identical WARN issues.
 
 The RxO path shows the correct pattern by contrast: `check_rxo_pairs` sets both
 `writer_key` and `reader_key` in its own evidence
-([`qos_match.py:335-340`](rti_doctor/checks/qos_match.py#L335-L340)), so one
+([`qos_match.py:335-340`](../rti_doctor/checks/qos_match.py#L335-L340)), so one
 pair produces exactly one issue — which is what
 `test_rxo_fault_has_one_identity_bearing_issue` asserts. No equivalent test
 exists for the topic- or participant-scoped conditions.
@@ -493,23 +493,23 @@ and five screens each trigger their own full scan.**
 Confirmed.
 
 `check_locators` calls `_local_networks()` at
-[`static_discovery.py:150`](rti_doctor/checks/static_discovery.py#L150), and
-`_local_networks` ([`static_discovery.py:94-123`](rti_doctor/checks/static_discovery.py#L94-L123))
+[`static_discovery.py:150`](../rti_doctor/checks/static_discovery.py#L150), and
+`_local_networks` ([`static_discovery.py:94-123`](../rti_doctor/checks/static_discovery.py#L94-L123))
 does a `socket.getaddrinfo(socket.gethostname(), ...)` and opens a UDP socket
 on every call. The result depends only on the host, never on the endpoint — but
 the system scan invokes `check_locators` once per endpoint
-([`system_scan.py:81`](rti_doctor/system_scan.py#L81)). On a domain with 200
+([`system_scan.py:81`](../rti_doctor/system_scan.py#L81)). On a domain with 200
 endpoints that is 200 `getaddrinfo` calls per scan. On a host whose hostname
 does not resolve locally, each one can block on a DNS timeout.
 
 Combined with the O(E²) `endpoints_on_topic` walks noted in H2, one
 `session.system_scan()` is expensive. And it is invoked independently by five
 screens — `SystemOverviewScreen.refresh_summary`
-([`views/system_overview.py:57`](rti_doctor/views/system_overview.py#L57)),
-`IssueSeverityScreen._refresh` ([`:124`](rti_doctor/views/system_overview.py#L124)),
-`IssueListScreen._refresh` ([`:197`](rti_doctor/views/system_overview.py#L197)),
-`TopologyHealthScreen._refresh` ([`:380`](rti_doctor/views/system_overview.py#L380)),
-`MetricsScreen._refresh` ([`:596`](rti_doctor/views/system_overview.py#L596)) —
+([`views/system_overview.py:57`](../rti_doctor/views/system_overview.py#L57)),
+`IssueSeverityScreen._refresh` ([`:124`](../rti_doctor/views/system_overview.py#L124)),
+`IssueListScreen._refresh` ([`:197`](../rti_doctor/views/system_overview.py#L197)),
+`TopologyHealthScreen._refresh` ([`:380`](../rti_doctor/views/system_overview.py#L380)),
+`MetricsScreen._refresh` ([`:596`](../rti_doctor/views/system_overview.py#L596)) —
 with no sharing. Navigating Overview → Issues → Errors → back → Topology →
 Metrics runs six full scans.
 
@@ -525,19 +525,19 @@ it has no refresh key.**
 Confirmed.
 
 `SystemOverviewScreen.refresh_summary` is called exactly once, from `on_mount`
-([`views/system_overview.py:54`](rti_doctor/views/system_overview.py#L54)).
+([`views/system_overview.py:54`](../rti_doctor/views/system_overview.py#L54)).
 The screen's `BINDINGS`
-([`:24-25`](rti_doctor/views/system_overview.py#L24-L25)) are `m` / `s` / `q` —
+([`:24-25`](../rti_doctor/views/system_overview.py#L24-L25)) are `m` / `s` / `q` —
 no `r`, unlike every other screen in the file. `Screen.on_screen_resume` is not
 implemented, so returning from a child screen does not refresh either.
 
 Meanwhile `RTIDoctorApp._refresh` keeps polling discovery every 2 s
-([`app.py:33`](rti_doctor/app.py#L33)), so the registry moves on while the
+([`app.py:33`](../rti_doctor/app.py#L33)), so the registry moves on while the
 landing screen keeps showing the participant/reader/writer/topic counts and
 Error/Warning/Note totals from the moment the app started. On a domain that is
 still settling — the common case, since `main()` only settles for
 `min(args.settle, 1.0)` before launching the TUI
-([`__main__.py:476`](rti_doctor/__main__.py#L476)) — the first screen the
+([`__main__.py:476`](../rti_doctor/__main__.py#L476)) — the first screen the
 operator sees is the one most likely to be wrong, and there is no way to correct
 it short of drilling in and back out.
 
@@ -550,14 +550,14 @@ Fix: add an `r` binding and an `on_screen_resume` that re-runs
 
 Confirmed.
 
-[`views/system_overview.py:150`](rti_doctor/views/system_overview.py#L150),
-[`:242`](rti_doctor/views/system_overview.py#L242),
-[`:453`](rti_doctor/views/system_overview.py#L453),
-[`:611`](rti_doctor/views/system_overview.py#L611) all do
+[`views/system_overview.py:150`](../rti_doctor/views/system_overview.py#L150),
+[`:242`](../rti_doctor/views/system_overview.py#L242),
+[`:453`](../rti_doctor/views/system_overview.py#L453),
+[`:611`](../rti_doctor/views/system_overview.py#L611) all do
 `asyncio.create_task(self._refresh())` and discard the handle. Two problems,
 both already reported as M15 on 2026-08-04 for `ReportScreen`
-([`views/report_screen.py:74`](rti_doctor/views/report_screen.py#L74)) and
-`SweepScreen` ([`:158`](rti_doctor/views/report_screen.py#L158)), and both
+([`views/report_screen.py:74`](../rti_doctor/views/report_screen.py#L74)) and
+`SweepScreen` ([`:158`](../rti_doctor/views/report_screen.py#L158)), and both
 reproduced verbatim in the new code:
 
 1. The event loop holds only a weak reference to a bare task, so it can be
@@ -577,20 +577,20 @@ lifetime to the widget. Use it, or keep the handle and cancel it in `on_unmount`
 Confirmed.
 
 Grep across `rti_doctor/**.py` for `SweepScreen` returns two hits — its own
-`class` statement ([`views/report_screen.py:122`](rti_doctor/views/report_screen.py#L122))
+`class` statement ([`views/report_screen.py:122`](../rti_doctor/views/report_screen.py#L122))
 and its own log line. `ParticipantListScreen` returns five, all inside
-[`views/browse.py`](rti_doctor/views/browse.py#L18). Nothing pushes either one.
+[`views/browse.py`](../rti_doctor/views/browse.py#L18). Nothing pushes either one.
 `app.py` now pushes `SystemOverviewScreen`
-([`app.py:31-32`](rti_doctor/app.py#L31-L32)), and the topology screen reaches
+([`app.py:31-32`](../rti_doctor/app.py#L31-L32)), and the topology screen reaches
 `EndpointListScreen` directly
-([`views/system_overview.py:483`](rti_doctor/views/system_overview.py#L483)),
+([`views/system_overview.py:483`](../rti_doctor/views/system_overview.py#L483)),
 bypassing the participant list entirely.
 
 That is roughly 190 lines of screen code — including the `D` sweep workflow the
 README just stopped documenting — that is still maintained, still imported, and
 in `ParticipantListScreen`'s case still carries the only in-TUI surface for the
 blind-spot audit (`_refresh_blind_spots`,
-[`views/browse.py:77-93`](rti_doctor/views/browse.py#L77-L93)). Nothing in the
+[`views/browse.py:77-93`](../rti_doctor/views/browse.py#L77-L93)). Nothing in the
 new Issues workflow replaces that panel; the blind-spot findings do reach the
 Issues list through `system_scan`, but the "press d on any row for the full
 audit" affordance is gone with no successor.
@@ -608,7 +608,7 @@ different writer between runs.**
 
 Confirmed.
 
-[`discovery.py:98-104`](rti_doctor/discovery.py#L98-L104):
+[`discovery.py:98-104`](../rti_doctor/discovery.py#L98-L104):
 
 ```python
 candidates = [e for e in self.writers() if e.topic_name == topic_name]
@@ -620,7 +620,7 @@ return (resolved or candidates)[0]
 discovery arrival order — nondeterministic across runs on a topic with more than
 one writer. `run_headless_topic` feeds that choice into the report scope, the
 probe, the peer section, and the tshark GUID-prefix filter
-([`__main__.py:346-348`](rti_doctor/__main__.py#L346-L348)). Two consecutive
+([`__main__.py:346-348`](../rti_doctor/__main__.py#L346-L348)). Two consecutive
 `rti_doctor -t Telemetry` runs can therefore produce different verdicts and
 different exit codes on an unchanged system, with nothing in the report saying
 which writer was chosen or that a choice was made at all.
@@ -635,15 +635,15 @@ sets the precedent of naming what was and was not compared.
 
 ### L1
 
-`SystemScanSnapshot.wire_evidence` ([`system_scan.py:40`](rti_doctor/system_scan.py#L40))
-and `SystemIssue.suppressed_finding_ids` ([`system_scan.py:29`](rti_doctor/system_scan.py#L29))
+`SystemScanSnapshot.wire_evidence` ([`system_scan.py:40`](../rti_doctor/system_scan.py#L40))
+and `SystemIssue.suppressed_finding_ids` ([`system_scan.py:29`](../rti_doctor/system_scan.py#L29))
 are declared with defaults and never written by `scan()` or `_issues()`. Neither
 is read by `render_system_text`. Dead fields on a frozen dataclass read as
 "populated elsewhere" to the next maintainer.
 
 ### L2
 
-`MetricsScreen._refresh` ([`views/system_overview.py:598-608`](rti_doctor/views/system_overview.py#L598-L608))
+`MetricsScreen._refresh` ([`views/system_overview.py:598-608`](../rti_doctor/views/system_overview.py#L598-L608))
 pads `"Domain ID"` and `"Remote participants"` to 26 columns but
 `"Remote DataReaders"`, `"Remote DataWriters"`, `"Unique topics"`,
 `"Topic names"`, `"Source"` and `"Coverage"` to 27, so the value column is
@@ -653,9 +653,9 @@ working-tree diff just rewrote.
 ### L3
 
 `_freeze` returns `MappingProxyType`
-([`system_scan.py:211-216`](rti_doctor/system_scan.py#L211-L216)), which is
+([`system_scan.py:211-216`](../rti_doctor/system_scan.py#L211-L216)), which is
 **not** a `dict` subclass. `report._jsonable`
-([`report.py:481-488`](rti_doctor/report.py#L481-L488)) dispatches on
+([`report.py:481-488`](../rti_doctor/report.py#L481-L488)) dispatches on
 `isinstance(value, dict)` and would fall through to `str(value)`, emitting
 `"mappingproxy({...})"` instead of a JSON object. Latent today — no JSON
 renderer consumes a `SystemScanSnapshot` — but it will fire the moment
@@ -665,10 +665,10 @@ renderer consumes a `SystemScanSnapshot` — but it will fire the moment
 ### L4
 
 `SystemOverviewScreen.action_save` guards with
-`getattr(self, "_snapshot", None)` ([`views/system_overview.py:79`](rti_doctor/views/system_overview.py#L79)),
+`getattr(self, "_snapshot", None)` ([`views/system_overview.py:79`](../rti_doctor/views/system_overview.py#L79)),
 but `on_data_table_row_selected` reads `self._snapshot` unguarded
-([`:71`](rti_doctor/views/system_overview.py#L71)) and `__init__` never
-initialises it ([`:27-32`](rti_doctor/views/system_overview.py#L27-L32)).
+([`:71`](../rti_doctor/views/system_overview.py#L71)) and `__init__` never
+initialises it ([`:27-32`](../rti_doctor/views/system_overview.py#L27-L32)).
 Textual's sequential per-screen message pump appears to serialise the
 `RowSelected` message behind the awaiting `on_mount`, so I could not construct a
 reachable `AttributeError` — but the inconsistency is doing the guarding by
@@ -677,7 +677,7 @@ accident. Initialise `self._snapshot = None` in `__init__` and guard both.
 ### L5
 
 `IssueSeverityScreen` passes its snapshot down to `IssueListScreen`
-([`views/system_overview.py:146-147`](rti_doctor/views/system_overview.py#L146-L147)).
+([`views/system_overview.py:146-147`](../rti_doctor/views/system_overview.py#L146-L147)).
 If the operator presses `r` in the child, the child re-scans but the parent's
 counts are not updated, so going back shows severity counts that disagree with
 the list just seen.
@@ -685,7 +685,7 @@ the list just seen.
 ### L6
 
 `render_sweep_text` truncates topic names to 32 characters with no ellipsis
-([`report.py:512-513`](rti_doctor/report.py#L512-L513)). Two topics sharing a
+([`report.py:512-513`](../rti_doctor/report.py#L512-L513)). Two topics sharing a
 32-character prefix render as identical rows in the summary table, with nothing
 marking the truncation.
 
@@ -980,26 +980,26 @@ Re-verified against current source. None of these are re-explained here; see
 
 | 08-04 # | Status | Current location / note |
 |---|---|---|
-| H3 — GUID-prefix filter *replaces* builtin-writer exclusion | **Open** | [`wire.py:110-117`](rti_doctor/wire.py#L110-L117). When both `writer_guid_prefix` and `writer_entity_id` are passed — which is exactly what [`__main__.py:347-348`](rti_doctor/__main__.py#L347-L348) does — the entity-id filter is skipped (`and writer_guid_prefix is None`) and so is `_is_builtin_writer`. `test_wire.py:80-86` now *locks this in*: its fixture uses entity id `000200c2`, a builtin discovery writer, and asserts it is counted. Fixing H3 requires changing that test. |
-| H5 — a probe that throws after reader creation still reports `payload FULL` | **Open** | `_snapshot_statuses` is inside the `try` at [`probe.py:368-371`](rti_doctor/probe.py#L368-L371); a raise sets `create_error` but leaves `created=True`, and `ReportData.outcome` ([`report.py:162-165`](rti_doctor/report.py#L162-L165)) only consults `create_error` when `created` is False. |
-| H6 — a tshark that dies mid-capture is a successful, empty capture | **Open** | [`wire.py:316-331`](rti_doctor/wire.py#L316-L331). The whole error branch is inside `if ... poll() is None`. A tshark that exits after `start()`'s 1 s window skips it entirely. |
-| H7 — quitting the TUI mid-sweep hangs; second Ctrl-C closes the participant under a live probe thread | **Open** | No cancellation anywhere in `engine.sweep` ([`engine.py:120-142`](rti_doctor/engine.py#L120-L142)) or `probe_endpoint`. Partly mooted by M5: `SweepScreen` is now unreachable, but `ReportScreen`'s probe task has the same shape. |
+| H3 — GUID-prefix filter *replaces* builtin-writer exclusion | **Open** | [`wire.py:110-117`](../rti_doctor/wire.py#L110-L117). When both `writer_guid_prefix` and `writer_entity_id` are passed — which is exactly what [`__main__.py:347-348`](../rti_doctor/__main__.py#L347-L348) does — the entity-id filter is skipped (`and writer_guid_prefix is None`) and so is `_is_builtin_writer`. `test_wire.py:80-86` now *locks this in*: its fixture uses entity id `000200c2`, a builtin discovery writer, and asserts it is counted. Fixing H3 requires changing that test. |
+| H5 — a probe that throws after reader creation still reports `payload FULL` | **Open** | `_snapshot_statuses` is inside the `try` at [`probe.py:368-371`](../rti_doctor/probe.py#L368-L371); a raise sets `create_error` but leaves `created=True`, and `ReportData.outcome` ([`report.py:162-165`](../rti_doctor/report.py#L162-L165)) only consults `create_error` when `created` is False. |
+| H6 — a tshark that dies mid-capture is a successful, empty capture | **Open** | [`wire.py:316-331`](../rti_doctor/wire.py#L316-L331). The whole error branch is inside `if ... poll() is None`. A tshark that exits after `start()`'s 1 s window skips it entirely. |
+| H7 — quitting the TUI mid-sweep hangs; second Ctrl-C closes the participant under a live probe thread | **Open** | No cancellation anywhere in `engine.sweep` ([`engine.py:120-142`](../rti_doctor/engine.py#L120-L142)) or `probe_endpoint`. Partly mooted by M5: `SweepScreen` is now unreachable, but `ReportScreen`'s probe task has the same shape. |
 | H9 — three incompatible Doctor-JSON parsers in the test suite | **Largely fixed** | `test/doctor_e2e.py:parse_report` is now the single Doctor-report parser, used by `test_fault_vendor_e2e.py` and `test_vendor_wire_e2e.py`. The remaining `_last_json` / `_json_result` helpers parse *fixture* output, not Doctor's. |
-| M2 — tshark's stderr is an undrained PIPE | **Open** | [`wire.py:306`](rti_doctor/wire.py#L306) sets `stderr=subprocess.PIPE`; nothing reads it until `finish()`. |
-| M3 — `-E occurrence=f` contradicts the multi-submessage parsing | **Open** | [`wire.py:221`](rti_doctor/wire.py#L221). `_has_submessage` splits on `","` ([`wire.py:161-162`](rti_doctor/wire.py#L161-L162)), which only makes sense with `occurrence=a`. With `occurrence=f` and INFO_TS preceding DATA, `rtps.sm.id` is `0x09` and `data_fragments` can never be nonzero. |
-| M7 — `type.name_conflict` ERROR contradicts the tool's own assignability evidence | **Open** | Still `Severity.ERROR` at [`type_compat.py:135`](rti_doctor/checks/type_compat.py#L135), with no cross-reference to `type.assignability`. Now also duplicated per endpoint — see [M1](#m1). |
-| M8 — a truncated payload walk is reported as `FULL` | **Open** | [`typewalk.py:82-83`](rti_doctor/typewalk.py#L82-L83): `if not self.failed: return PAYLOAD_FULL`, with no `self.truncated` test. `check_payload_walk` mentions truncation in `observed` ([`probe_payload.py:390-391`](rti_doctor/checks/probe_payload.py#L390-L391)) but the verdict line still says FULL. |
-| M9 — `inspect_pcap` has no subprocess timeout and buffers every payload as hex | **Open** | [`wire.py:229`](rti_doctor/wire.py#L229): `subprocess.run(..., capture_output=True)` with no `timeout=`, over an `-e rtps.issueData` field list. |
-| M10 — timeout/interval/domain arguments accept zero, negative and NaN | **Open** | [`__main__.py:126-131`](rti_doctor/__main__.py#L126-L131) validates only `--ready-after-participants` and `--ready-timeout`. `--probe-timeout`, `--type-wait`, `--settle`, `--scan-timeout`, `-i/--interval` and `-d/--domain` are unchecked. |
-| M11 — `capture.start()` sits outside the `try/finally` | **Open** | [`__main__.py:349`](rti_doctor/__main__.py#L349) vs the `try` at [`:351`](rti_doctor/__main__.py#L351). `start()` also contains a blocking `time.sleep(1.0)` ([`wire.py:308`](rti_doctor/wire.py#L308)), widening the window. |
-| M12 — SPDP2 detection substring-matches the string form of a bitmask | **Open** | [`blind_spots.py:75-77`](rti_doctor/checks/blind_spots.py#L75-L77). |
-| M13 — `check_no_multicast_locators` fires on every writer | **Open** | [`static_discovery.py:230-247`](rti_doctor/checks/static_discovery.py#L230-L247). Now materially worse: the system scan runs it once per writer and each result becomes a separate INFO issue in the Issues view. |
-| M14 — `check_window` / `check_fragmentation` convert weak evidence into verdicts | **Half fixed** | `check_fragmentation` now requires `samples_taken == 0 and not reassembled` before calling reassembly broken ([`probe_payload.py:161`](rti_doctor/checks/probe_payload.py#L161)), with the two observed false positives documented in-place. `check_window` still WARNs on any nonzero `uncommitted_sample_count` ([`probe_payload.py:215`](rti_doctor/checks/probe_payload.py#L215)), which is normal transient state mid-window. |
+| M2 — tshark's stderr is an undrained PIPE | **Open** | [`wire.py:306`](../rti_doctor/wire.py#L306) sets `stderr=subprocess.PIPE`; nothing reads it until `finish()`. |
+| M3 — `-E occurrence=f` contradicts the multi-submessage parsing | **Open** | [`wire.py:221`](../rti_doctor/wire.py#L221). `_has_submessage` splits on `","` ([`wire.py:161-162`](../rti_doctor/wire.py#L161-L162)), which only makes sense with `occurrence=a`. With `occurrence=f` and INFO_TS preceding DATA, `rtps.sm.id` is `0x09` and `data_fragments` can never be nonzero. |
+| M7 — `type.name_conflict` ERROR contradicts the tool's own assignability evidence | **Open** | Still `Severity.ERROR` at [`type_compat.py:135`](../rti_doctor/checks/type_compat.py#L135), with no cross-reference to `type.assignability`. Now also duplicated per endpoint — see [M1](#m1). |
+| M8 — a truncated payload walk is reported as `FULL` | **Open** | [`typewalk.py:82-83`](../rti_doctor/typewalk.py#L82-L83): `if not self.failed: return PAYLOAD_FULL`, with no `self.truncated` test. `check_payload_walk` mentions truncation in `observed` ([`probe_payload.py:390-391`](../rti_doctor/checks/probe_payload.py#L390-L391)) but the verdict line still says FULL. |
+| M9 — `inspect_pcap` has no subprocess timeout and buffers every payload as hex | **Open** | [`wire.py:229`](../rti_doctor/wire.py#L229): `subprocess.run(..., capture_output=True)` with no `timeout=`, over an `-e rtps.issueData` field list. |
+| M10 — timeout/interval/domain arguments accept zero, negative and NaN | **Open** | [`__main__.py:126-131`](../rti_doctor/__main__.py#L126-L131) validates only `--ready-after-participants` and `--ready-timeout`. `--probe-timeout`, `--type-wait`, `--settle`, `--scan-timeout`, `-i/--interval` and `-d/--domain` are unchecked. |
+| M11 — `capture.start()` sits outside the `try/finally` | **Open** | [`__main__.py:349`](../rti_doctor/__main__.py#L349) vs the `try` at [`:351`](../rti_doctor/__main__.py#L351). `start()` also contains a blocking `time.sleep(1.0)` ([`wire.py:308`](../rti_doctor/wire.py#L308)), widening the window. |
+| M12 — SPDP2 detection substring-matches the string form of a bitmask | **Open** | [`blind_spots.py:75-77`](../rti_doctor/checks/blind_spots.py#L75-L77). |
+| M13 — `check_no_multicast_locators` fires on every writer | **Open** | [`static_discovery.py:230-247`](../rti_doctor/checks/static_discovery.py#L230-L247). Now materially worse: the system scan runs it once per writer and each result becomes a separate INFO issue in the Issues view. |
+| M14 — `check_window` / `check_fragmentation` convert weak evidence into verdicts | **Half fixed** | `check_fragmentation` now requires `samples_taken == 0 and not reassembled` before calling reassembly broken ([`probe_payload.py:161`](../rti_doctor/checks/probe_payload.py#L161)), with the two observed false positives documented in-place. `check_window` still WARNs on any nonzero `uncommitted_sample_count` ([`probe_payload.py:215`](../rti_doctor/checks/probe_payload.py#L215)), which is normal transient state mid-window. |
 | M15 — TUI uses bare `asyncio.create_task` | **Open, and extended** | See [M4](#m4). |
-| N2 — `inspect_discovery_pcap` repeats M9 | **Open** | [`wire.py:268`](rti_doctor/wire.py#L268). |
-| N3 / N4 — `-Y rtps` + `occurrence=f` fabricates `(prefix, wr, rd)` tuples and miscounts participants | **Open** | [`wire.py:259-266`](rti_doctor/wire.py#L259-L266), [`wire.py:78-105`](rti_doctor/wire.py#L78-L105). |
-| N5 — discovery path returns `pcap_source` while renderers read `source` | **Open** | [`wire.py:89`](rti_doctor/wire.py#L89) vs [`report.py:383`](rti_doctor/report.py#L383). Still latent: `inspect_discovery_pcap` has no caller. |
-| N6 — `topology.snapshot` merges scanned domains into `domain_ids` | **Open** | [`topology.py:18-24`](rti_doctor/topology.py#L18-L24). `render_topology_text` prints `Domain IDs` directly above counts drawn from a single-domain registry ([`report.py:253-256`](rti_doctor/report.py#L253-L256)). `MetricsScreen` avoids this by not showing `domain_ids` at all. |
+| N2 — `inspect_discovery_pcap` repeats M9 | **Open** | [`wire.py:268`](../rti_doctor/wire.py#L268). |
+| N3 / N4 — `-Y rtps` + `occurrence=f` fabricates `(prefix, wr, rd)` tuples and miscounts participants | **Open** | [`wire.py:259-266`](../rti_doctor/wire.py#L259-L266), [`wire.py:78-105`](../rti_doctor/wire.py#L78-L105). |
+| N5 — discovery path returns `pcap_source` while renderers read `source` | **Open** | [`wire.py:89`](../rti_doctor/wire.py#L89) vs [`report.py:383`](../rti_doctor/report.py#L383). Still latent: `inspect_discovery_pcap` has no caller. |
+| N6 — `topology.snapshot` merges scanned domains into `domain_ids` | **Open** | [`topology.py:18-24`](../rti_doctor/topology.py#L18-L24). `render_topology_text` prints `Domain IDs` directly above counts drawn from a single-domain registry ([`report.py:253-256`](../rti_doctor/report.py#L253-L256)). `MetricsScreen` avoids this by not showing `domain_ids` at all. |
 | T3 — registry queries comprehend over live dicts | **Open, escalated to High** | See [H2](#h2). |
 
 ---

@@ -116,7 +116,7 @@ fetch a remote type it has no local matching reader for. The report prints
 correspondingly names our own missing filter as the first candidate cause rather
 than blaming the peer.
 
-A `6.1` bucket was added to [scripts/python_env.sh](../../scripts/python_env.sh),
+A `6.1` bucket was added to [scripts/python_env.sh](../../../scripts/python_env.sh),
 which previously mapped 6.1.x to Python 3.10 and a 7.7 wheel — a combination for
 which no matching wheel exists.
 

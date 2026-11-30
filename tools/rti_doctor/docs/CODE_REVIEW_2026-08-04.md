@@ -113,38 +113,38 @@ evidence treated as evidence of absence (H1, M4, M13, L2, L3).
 ### H1 — PRESENTATION access scope is never compared; the check reads a field the policy does not have
 
 **Confirmed (binding-dependent).**
-Anchors: [qos_match.py:26-32](rti_doctor/checks/qos_match.py#L26-L32),
-[qos_match.py:23](rti_doctor/checks/qos_match.py#L23),
-[qos_match.py:163-168](rti_doctor/checks/qos_match.py#L163-L168)
+Anchors: [qos_match.py:26-32](../rti_doctor/checks/qos_match.py#L26-L32),
+[qos_match.py:23](../rti_doctor/checks/qos_match.py#L23),
+[qos_match.py:163-168](../rti_doctor/checks/qos_match.py#L163-L168)
 
 `_kind_name()` reads `policy.kind`. Every other policy it is applied to
 (Reliability, Durability, Liveliness, DestinationOrder, Ownership) has `.kind`.
 `PresentationQosPolicy` does not — it exposes `access_scope`, `coherent_access`,
 `ordered_access`, `drop_incomplete_coherent_set`. The correct name is used
-elsewhere in this same tool: [probe.py:200](rti_doctor/probe.py#L200) does
+elsewhere in this same tool: [probe.py:200](../rti_doctor/probe.py#L200) does
 `sub_qos.presentation.access_scope = presentation.access_scope`.
 
 So on real discovery data `compat.get(policy, "kind", None)` returns `None`,
 `_rank()` returns `(None, None)`, and `_ordered_rule()` bails out at
-[qos_match.py:69](rti_doctor/checks/qos_match.py#L69) — silently, because that
+[qos_match.py:69](../rti_doctor/checks/qos_match.py#L69) — silently, because that
 early return is the deliberate "cannot evaluate, say nothing" path. The
 access-scope comparison is dead code in production.
 
 **Failure scenario.** A publisher with `access_scope = INSTANCE` and a subscriber
 requesting `GROUP`. Real DDS refuses to match — the project's own matrix asserts
-exactly that ([test_rxo_vendor_e2e.py:24](test/test_rxo_vendor_e2e.py#L24)
+exactly that ([test_rxo_vendor_e2e.py:24](../test/test_rxo_vendor_e2e.py#L24)
 scenario `presentation_scope`, `matched == 0` asserted at
-[test_rxo_vendor_e2e.py:95-96](test/test_rxo_vendor_e2e.py#L95-L96)).
+[test_rxo_vendor_e2e.py:95-96](../test/test_rxo_vendor_e2e.py#L95-L96)).
 `compare_endpoints()` returns no mismatch, so `check_rxo_pairs()` emits
 `qos.compatible` — "No observable QoS mismatch" — for a pair that provably never
 communicates. This is the headline rung-4 function reporting the opposite of the
 truth.
 
-**Why no test catches it.** [test_checks.py:567-571](test/test_checks.py#L567-L571)
+**Why no test catches it.** [test_checks.py:567-571](../test/test_checks.py#L567-L571)
 defines a fake `Presentation` with `self.kind = Kind(scope)`, a shape the real
 binding does not have, so the matrix test passes against a fiction. The
 coherent/ordered subtests at
-[test_checks.py:592-595](test/test_checks.py#L592-L595) use the real field names,
+[test_checks.py:592-595](../test/test_checks.py#L592-L595) use the real field names,
 which is why those two work.
 
 **Latent second defect, once the field name is fixed.** `PRESENTATION_ORDER`
@@ -167,12 +167,12 @@ short-circuit to compatible when the reader requests it; change the test fake to
 ### H2 — Probe verdicts are attributed to the selected writer with no writer-identity correlation
 
 **Confirmed.**
-Anchors: [probe.py:231](rti_doctor/probe.py#L231) (topic-wide reader),
-[probe.py:245-256](rti_doctor/probe.py#L245-L256) (matched count and samples),
-[probe.py:277-280](rti_doctor/probe.py#L277-L280);
-consumed at [probe_match.py:130-142](rti_doctor/checks/probe_match.py#L130-L142),
-[probe_match.py:65-121](rti_doctor/checks/probe_match.py#L65-L121),
-[probe_payload.py:38-117](rti_doctor/checks/probe_payload.py#L38-L117)
+Anchors: [probe.py:231](../rti_doctor/probe.py#L231) (topic-wide reader),
+[probe.py:245-256](../rti_doctor/probe.py#L245-L256) (matched count and samples),
+[probe.py:277-280](../rti_doctor/probe.py#L277-L280);
+consumed at [probe_match.py:130-142](../rti_doctor/checks/probe_match.py#L130-L142),
+[probe_match.py:65-121](../rti_doctor/checks/probe_match.py#L65-L121),
+[probe_payload.py:38-117](../rti_doctor/checks/probe_payload.py#L38-L117)
 
 The probe creates a plain `DynamicData.DataReader` on the *topic name*.
 `subscription_matched_status`, `requested_incompatible_qos_status`,
@@ -194,9 +194,9 @@ W2 (`BEST_EFFORT`). `build_reader_qos` mirrors W1, so the probe requests
 `RELIABLE`; W2 raises `requested_incompatible_qos`. Report: ERROR
 `match.incompatible_qos` whose root_cause asserts "it reflects a policy the
 writer offers that no compliant reader can accept"
-([probe_match.py:104-107](rti_doctor/checks/probe_match.py#L104-L107)) — false for
+([probe_match.py:104-107](../rti_doctor/checks/probe_match.py#L104-L107)) — false for
 W1. Exit code 1 on a healthy pair. It additionally suppresses `data.silent`
-([findings.py:91](rti_doctor/findings.py#L91)), hiding a genuine silence symptom
+([findings.py:91](../rti_doctor/findings.py#L91)), hiding a genuine silence symptom
 behind a spurious explainer.
 
 This is the same defect class the prior review closed for the pcap path
@@ -212,9 +212,9 @@ about this writer.
 ### H3 — GUID-prefix filtering *replaces* builtin-writer exclusion
 
 **Confirmed.**
-Anchors: [wire.py:56-65](rti_doctor/wire.py#L56-L65),
-[wire.py:113-116](rti_doctor/wire.py#L113-L116),
-[wire.py:166-174](rti_doctor/wire.py#L166-L174)
+Anchors: [wire.py:56-65](../rti_doctor/wire.py#L56-L65),
+[wire.py:113-116](../rti_doctor/wire.py#L113-L116),
+[wire.py:166-174](../rti_doctor/wire.py#L166-L174)
 
 ```python
 if writer_guid_prefix is not None:
@@ -229,7 +229,7 @@ The two filters are mutually exclusive branches. The GUID prefix is the
 (`…00c2`, `…03c2`, `…02c2`) share it with the target user writer. The tshark
 display filter is `rtps.param.serialize.encap_kind`, which Wireshark emits for
 *every* DATA submessage including builtin parameter lists; the comment at
-[wire.py:166-168](rti_doctor/wire.py#L166-L168) acknowledges exactly this hazard,
+[wire.py:166-168](../rti_doctor/wire.py#L166-L168) acknowledges exactly this hazard,
 but the code only defends against it in the `else` branch.
 
 **Failure scenario.** `--capture-interface eth0 --topic Foo` against a Cyclone
@@ -241,7 +241,7 @@ representation for the topic. This is the contamination class the prior review's
 High finding was meant to close; the fix narrowed to the right participant but
 stopped excluding that participant's builtin writers.
 
-[test_wire.py:80-86](test/test_wire.py#L80-L86) encodes the defect: both fixture
+[test_wire.py:80-86](../test/test_wire.py#L80-L86) encodes the defect: both fixture
 observations carry entity id `000200c2` (the builtin participant-message writer)
 and the test asserts they are retained.
 
@@ -252,9 +252,9 @@ both an SEDP DATA and a user DATA, and assert only the latter is summarized.
 ### H4 — Disposed-endpoint key fallback cannot recover a key, so departed endpoints live forever
 
 **Confirmed (binding-dependent).**
-Anchor: [discovery.py:333-341](rti_doctor/discovery.py#L333-L341), used from
-[discovery.py:305](rti_doctor/discovery.py#L305) and
-[discovery.py:328](rti_doctor/discovery.py#L328)
+Anchor: [discovery.py:333-341](../rti_doctor/discovery.py#L333-L341), used from
+[discovery.py:305](../rti_doctor/discovery.py#L305) and
+[discovery.py:328](../rti_doctor/discovery.py#L328)
 
 ```python
 key = compat.get(compat.get(data, "key", None), "value", None)   # primary: two hops
@@ -279,9 +279,9 @@ no-op). Either way the dead writer stays in `endpoints`, keeps appearing in
 `writers()`, `find_writer()`, sweeps and the RxO census, and its probe times out
 — the exact symptom the prior review's finding #2 described. Only the
 participant-departure case is genuinely fixed, by `refresh_participants`
-([discovery.py:394-395](rti_doctor/discovery.py#L394-L395)).
+([discovery.py:394-395](../rti_doctor/discovery.py#L394-L395)).
 
-[test_checks.py:387-401](test/test_checks.py#L387-L401) builds a fake whose
+[test_checks.py:387-401](../test/test_checks.py#L387-L401) builds a fake whose
 invalid sample carries `data.key.value = "w1"`, exercising only the primary path.
 
 **Fix.** `compat.get(compat.get(reader.key_value(...), "key", None), "value", None)`;
@@ -291,12 +291,12 @@ be keyed instead of discarding it silently.
 ### H5 — A probe that throws after reader creation still reports `payload FULL` and exit 0
 
 **Confirmed.**
-Anchors: [probe.py:242](rti_doctor/probe.py#L242) (`result.created = True`),
-[probe.py:264-267](rti_doctor/probe.py#L264-L267) (single `except` sets
-`create_error`), [probe.py:277](rti_doctor/probe.py#L277) (bare attribute read);
-consumed at [probe_match.py:48](rti_doctor/checks/probe_match.py#L48),
-[report.py:100-104](rti_doctor/report.py#L100-L104),
-[report.py:231-234](rti_doctor/report.py#L231-L234)
+Anchors: [probe.py:242](../rti_doctor/probe.py#L242) (`result.created = True`),
+[probe.py:264-267](../rti_doctor/probe.py#L264-L267) (single `except` sets
+`create_error`), [probe.py:277](../rti_doctor/probe.py#L277) (bare attribute read);
+consumed at [probe_match.py:48](../rti_doctor/checks/probe_match.py#L48),
+[report.py:100-104](../rti_doctor/report.py#L100-L104),
+[report.py:231-234](../rti_doctor/report.py#L231-L234)
 
 `probe_endpoint`'s single `except Exception` wraps everything after reader
 creation, including the poll loop and `_snapshot_statuses`. Once
@@ -309,7 +309,7 @@ the text report** — only in `render_json` and a `logging.error`.
 
 **Failure scenario.** The probe matches and walks one sample, then
 `result.subscription_matched = reader.subscription_matched_status`
-([probe.py:277](rti_doctor/probe.py#L277) — a bare attribute read, not
+([probe.py:277](../rti_doctor/probe.py#L277) — a bare attribute read, not
 `compat.get`) raises. `result.protocol` and `result.cache` stay `{}`, so
 Appendix B renders every counter as `n/a (not available on Connext 7.7.0)` —
 indistinguishable from the version-gap case the compat layer exists to signal.
@@ -326,8 +326,8 @@ WARN/ERROR finding for a partial probe so the verdict cannot claim FULL.
 ### H6 — A tshark that dies mid-capture is reported as a successful, empty capture
 
 **Confirmed.**
-Anchors: [wire.py:232](rti_doctor/wire.py#L232),
-[wire.py:246-253](rti_doctor/wire.py#L246-L253); prior finding
+Anchors: [wire.py:232](../rti_doctor/wire.py#L232),
+[wire.py:246-253](../rti_doctor/wire.py#L246-L253); prior finding
 `CODE_REVIEW.md:102-120`
 
 ```python
@@ -353,8 +353,8 @@ writer emitted nothing on the wire — the opposite of the truth — and the exi
 code is 0.
 
 The prior review's fix added `TimeoutExpired` recovery
-([wire.py:239-247](rti_doctor/wire.py#L239-L247)), which is correct and tested at
-[test_wire.py:100-118](test/test_wire.py#L100-L118), but only for the
+([wire.py:239-247](../rti_doctor/wire.py#L239-L247)), which is correct and tested at
+[test_wire.py:100-118](../test/test_wire.py#L100-L118), but only for the
 still-running branch.
 
 **Fix.** Always check `returncode` and drain stderr when `self.process is not
@@ -364,10 +364,10 @@ error.
 ### H7 — Quitting the TUI mid-sweep hangs the process; a second Ctrl-C closes the participant under a live probe thread
 
 **Confirmed.**
-Anchors: [report_screen.py:158](rti_doctor/views/report_screen.py#L158),
-[report_screen.py:170-173](rti_doctor/views/report_screen.py#L170-L173),
-[__main__.py:384-390](rti_doctor/__main__.py#L384-L390),
-[engine.py:110-112](rti_doctor/engine.py#L110-L112)
+Anchors: [report_screen.py:158](../rti_doctor/views/report_screen.py#L158),
+[report_screen.py:170-173](../rti_doctor/views/report_screen.py#L170-L173),
+[__main__.py:384-390](../rti_doctor/__main__.py#L384-L390),
+[engine.py:110-112](../rti_doctor/engine.py#L110-L112)
 
 `SweepScreen._run_sweep` runs the whole sweep via
 `await asyncio.to_thread(self.session.sweep, progress, True)`, which uses the
@@ -387,10 +387,10 @@ explanation either.
 
 **Escalation.** Because the process looks hung, the user presses Ctrl-C again.
 That KeyboardInterrupt lands inside `run_until_complete(shutdown_default_executor())`,
-so `app.run()` raises and [__main__.py:388](rti_doctor/__main__.py#L388)
+so `app.run()` raises and [__main__.py:388](../rti_doctor/__main__.py#L388)
 `participant.close()` executes **while the sweep thread is inside
 `dds.DynamicData.DataReader(...)` / `reader.take()` on that same participant**
-([probe.py:241](rti_doctor/probe.py#L241), [probe.py:250](rti_doctor/probe.py#L250)).
+([probe.py:241](../rti_doctor/probe.py#L241), [probe.py:250](../rti_doctor/probe.py#L250)).
 That is a use-after-close against the Connext C++ core, not a Python exception.
 
 **Fix.** Run probe and sweep as Textual workers
@@ -401,10 +401,10 @@ worker threads before `participant.close()`.
 ### H8 — `DATAREPRESENTATION` matches the `PRESENTATION` substring, so the most common cross-vendor fault is explained with the wrong rule
 
 **Confirmed.** Anchors:
-[probe_match.py:37-42](rti_doctor/checks/probe_match.py#L37-L42),
+[probe_match.py:37-42](../rti_doctor/checks/probe_match.py#L37-L42),
 `RXO_RULES` insertion order at
-[probe_match.py:24](rti_doctor/checks/probe_match.py#L24) (`PRESENTATION`) and
-[probe_match.py:30](rti_doctor/checks/probe_match.py#L30) (`DATAREPRESENTATION`)
+[probe_match.py:24](../rti_doctor/checks/probe_match.py#L24) (`PRESENTATION`) and
+[probe_match.py:30](../rti_doctor/checks/probe_match.py#L30) (`DATAREPRESENTATION`)
 
 ```python
 key = str(policy_text).upper().replace("_", "").replace(" ", "")
@@ -421,14 +421,14 @@ first and returns the Presentation rule.
 **Failure scenario.** A genuine XCDR1/XCDR2 incompatibility — the single most
 common Connext↔Cyclone failure this tool exists to diagnose — produces an ERROR
 whose title correctly reads `Incompatible QoS: DATA_REPRESENTATION`
-([probe_match.py:113](rti_doctor/checks/probe_match.py#L113), which uses the raw
+([probe_match.py:113](../rti_doctor/checks/probe_match.py#L113), which uses the raw
 policy text) but whose root_cause reads *"The reader's presentation access scope
 must be no broader than the writer's, and coherent/ordered access must be
 compatible."* The finding contradicts itself and sends the user to the wrong
 policy. The remedy line has the same problem.
 
 `probe_match` is imported by **no test file** —
-[test_checks.py:15-16](test/test_checks.py#L15-L16) imports `blind_spots`,
+[test_checks.py:15-16](../test/test_checks.py#L15-L16) imports `blind_spots`,
 `static_discovery`, `probe_payload`, `qos_match` and `type_compat` but not this
 module, which owns `match.ok`, `match.none` and `match.incompatible_qos`: the
 tool's live compatible/incompatible verdicts.
@@ -439,9 +439,9 @@ the result is order-independent. Add a unit test per key in `RXO_RULES` assertin
 
 ### H9 — Three incompatible Doctor-JSON parsers in the test suite
 
-Anchors: [test_fault_vendor_e2e.py:71](test/test_fault_vendor_e2e.py#L71),
-[test_fault_vendor_e2e.py:197-198](test/test_fault_vendor_e2e.py#L197-L198),
-[test_vendor_wire_e2e.py:96-106](test/test_vendor_wire_e2e.py#L96-L106)
+Anchors: [test_fault_vendor_e2e.py:71](../test/test_fault_vendor_e2e.py#L71),
+[test_fault_vendor_e2e.py:197-198](../test/test_fault_vendor_e2e.py#L197-L198),
+[test_vendor_wire_e2e.py:96-106](../test/test_vendor_wire_e2e.py#L96-L106)
 
 | Site | Strategy | Tolerates trailing Connext noise? |
 |---|---|---|
@@ -449,7 +449,7 @@ Anchors: [test_fault_vendor_e2e.py:71](test/test_fault_vendor_e2e.py#L71),
 | `test_fault_vendor_e2e.py:197-198` | `stdout[stdout.find("{"):]` then `json.loads` | No |
 | `test_vendor_wire_e2e.py:96-106` | `JSONDecoder().raw_decode` + explicit allowlist of `ERROR PRESPsService_cleanup:` lines | Yes |
 
-[test_vendor_wire_e2e.py:104](test/test_vendor_wire_e2e.py#L104) documents that
+[test_vendor_wire_e2e.py:104](../test/test_vendor_wire_e2e.py#L104) documents that
 Connext emits `ERROR PRESPsService_cleanup:` on stdout after the JSON report. The
 fault suite's two parsers both consume to end-of-string and will raise
 `JSONDecodeError`, producing `self.fail("Doctor did not emit JSON")` — a
@@ -466,9 +466,9 @@ every Doctor-invoking test use it.
 
 ### M1 — Loop variable shadows `name`: every diagnostic participant announces itself as `system_resource_limits`
 
-**Confirmed.** Anchors: [discovery.py:222](rti_doctor/discovery.py#L222),
-[discovery.py:231-232](rti_doctor/discovery.py#L231-L232),
-[discovery.py:238](rti_doctor/discovery.py#L238)
+**Confirmed.** Anchors: [discovery.py:222](../rti_doctor/discovery.py#L222),
+[discovery.py:231-232](../rti_doctor/discovery.py#L231-L232),
+[discovery.py:238](../rti_doctor/discovery.py#L238)
 
 ```python
 def create_participant(domain_id, name="RTI DOCTOR", registry=None):
@@ -481,8 +481,8 @@ def create_participant(domain_id, name="RTI DOCTOR", registry=None):
 
 The QoS-copy loop introduced by the prior review's factory-QoS fix rebinds the
 `name` parameter. The parameter is entirely dead:
-[__main__.py:184](rti_doctor/__main__.py#L184) passes `"RTI DOCTOR"` and
-[test_live_integration.py:66](test/test_live_integration.py#L66) passes
+[__main__.py:184](../rti_doctor/__main__.py#L184) passes `"RTI DOCTOR"` and
+[test_live_integration.py:66](../test/test_live_integration.py#L66) passes
 `"RTI DOCTOR TEST"`; both are discarded. Every run joins the domain as a
 participant named `system_resource_limits`. For a tool whose whole premise is
 being inserted into someone else's live system and being accountable for what it
@@ -494,8 +494,8 @@ participant name in the live test.
 
 ### M2 — tshark's stderr is an undrained PIPE; live capture stalls and silently truncates
 
-**Confirmed.** Anchors: [wire.py:219-222](rti_doctor/wire.py#L219-L222),
-[wire.py:231-247](rti_doctor/wire.py#L231-L247)
+**Confirmed.** Anchors: [wire.py:219-222](../rti_doctor/wire.py#L219-L222),
+[wire.py:231-247](../rti_doctor/wire.py#L231-L247)
 
 `Popen(..., stderr=subprocess.PIPE)` with nothing reading the pipe between
 `start()` and `finish()`. When writing to a capture file, tshark prints a
@@ -506,7 +506,7 @@ tshark then blocks in `write(2)` and stops draining the capture socket.
 **Failure scenario.** `--capture-interface eth0 -t LargeData` on a busy domain.
 Partway through the probe the pipe fills, packets are dropped and never written.
 `finish()` terminates it, returncode is `-15`, so `self.error` stays `None`
-([wire.py:246](rti_doctor/wire.py#L246)). Appendix C reports a packet/byte count
+([wire.py:246](../rti_doctor/wire.py#L246)). Appendix C reports a packet/byte count
 that stopped at an arbitrary point, presented as a complete direct observation —
 and this appendix is the tool's headline claim that it measured the wire rather
 than trusting discovery.
@@ -515,8 +515,8 @@ than trusting discovery.
 
 ### M3 — `-E occurrence=f` contradicts the multi-submessage parsing, so DATA_FRAG is never detected
 
-**Confirmed.** Anchors: [wire.py:169-174](rti_doctor/wire.py#L169-L174) vs
-[wire.py:109-110](rti_doctor/wire.py#L109-L110)
+**Confirmed.** Anchors: [wire.py:169-174](../rti_doctor/wire.py#L169-L174) vs
+[wire.py:109-110](../rti_doctor/wire.py#L109-L110)
 
 ```python
 def _has_submessage(observation, identifier):
@@ -536,11 +536,11 @@ them, so Appendix C reports `DATA_FRAG submessages: 0` and `DATA submessages: N`
 exists to support. The same restriction makes `payload_bytes` count only the
 first `rtps.issueData` per RTPS message, undercounting whenever Connext batches
 multiple DATA submessages into one frame.
-[test_vendor_wire_e2e.py:115](test/test_vendor_wire_e2e.py#L115) asserts only
+[test_vendor_wire_e2e.py:115](../test/test_vendor_wire_e2e.py#L115) asserts only
 `data_packets + data_fragments > 0`, so it passes either way.
 
 Related fragility on the same input: `_is_builtin_writer`
-([wire.py:116](rti_doctor/wire.py#L116)) depends on tshark rendering
+([wire.py:116](../rti_doctor/wire.py#L116)) depends on tshark rendering
 `rtps.sm.wrEntityId` as bare hex ending in `c2`/`c3`, and `_has_submessage`
 depends on `rtps.sm.id` rendering as exactly `"0x16"`. Neither has a fallback if
 a tshark version pads or symbolizes those fields — the filters just silently stop
@@ -552,7 +552,7 @@ occurrences rather than taking the first; classify a frame as fragmented when
 
 ### M4 — DATA_REPRESENTATION uses set intersection instead of the directional writer-`value[0]` rule
 
-**Confirmed.** Anchor: [qos_match.py:217-228](rti_doctor/checks/qos_match.py#L217-L228)
+**Confirmed.** Anchor: [qos_match.py:217-228](../rti_doctor/checks/qos_match.py#L217-L228)
 
 A DataWriter offers exactly **one** effective representation (`value[0]`, after
 resolving AUTO); the pair is compatible iff that value is in the reader's
@@ -566,12 +566,12 @@ cross-vendor case the tool exists for.
 
 **Fix.** Compare `writer_ids[0]` against `set(reader_ids)`; retain the existing
 `-1`/AUTO and empty-sequence guards. Correct the rule text at
-[qos_match.py:226-227](rti_doctor/checks/qos_match.py#L226-L227), which states the
+[qos_match.py:226-227](../rti_doctor/checks/qos_match.py#L226-L227), which states the
 relationship backwards.
 
 ### M5 — `_merge_participant` treats `False` as "absent", so `partial_configuration` can never be cleared
 
-**Confirmed.** Anchor: [discovery.py:135](rti_doctor/discovery.py#L135)
+**Confirmed.** Anchor: [discovery.py:135](../rti_doctor/discovery.py#L135)
 
 `if value not in (None, "", 0)` uses `==` semantics, and `False == 0` is `True`.
 `partial_configuration` is a boolean, so an incoming `False` is treated as a
@@ -581,7 +581,7 @@ missing field and never written.
 bootstrap sample with `partial_configuration = True`; `upsert_participant` stores
 it. The complete sample follows with `False`, and the merge refuses to apply it.
 `check_partial_configuration`
-([static_discovery.py:327-347](rti_doctor/checks/static_discovery.py#L327-L347))
+([static_discovery.py:327-347](../rti_doctor/checks/static_discovery.py#L327-L347))
 then fires "Participant discovery data is marked partial" on every subsequent
 report for that peer, with a remedy — "Re-run once discovery has settled before
 trusting locator or transport findings" — that can never be satisfied, and which
@@ -596,8 +596,8 @@ explicitly.
 
 ### M6 — One bad sample permanently discards the rest of the `take()` batch
 
-**Confirmed.** Anchors: [discovery.py:299-307](rti_doctor/discovery.py#L299-L307),
-[discovery.py:322-330](rti_doctor/discovery.py#L322-L330)
+**Confirmed.** Anchors: [discovery.py:299-307](../rti_doctor/discovery.py#L299-L307),
+[discovery.py:322-330](../rti_doctor/discovery.py#L322-L330)
 
 The `try` wraps the whole loop, not each sample. `take()` has already removed all
 samples from the reader cache, so an exception while processing sample *i*
@@ -608,7 +608,7 @@ SEDP burst; the third raises in `_endpoint_from_data` (a locator whose `str()`
 raises, an unreadable field for that vendor's SEDP). The remaining five writers
 never enter the registry. `run_headless_topic` then prints `No writer found on
 topic 'X'` and exits 2, or `check_no_endpoints`
-([static_discovery.py:350-376](rti_doctor/checks/static_discovery.py#L350-L376))
+([static_discovery.py:350-376](../rti_doctor/checks/static_discovery.py#L350-L376))
 reports "Participant discovered, but none of its endpoints are visible" — a
 fabricated diagnosis caused by the tool's own dropped samples. The only trace is
 one `logging.error` line.
@@ -618,7 +618,7 @@ instance handle in the log line.
 
 ### M7 — `type.name_conflict` ERROR contradicts the tool's own assignability evidence
 
-Anchors: [type_compat.py:107-141](rti_doctor/checks/type_compat.py#L107-L141)
+Anchors: [type_compat.py:107-141](../rti_doctor/checks/type_compat.py#L107-L141)
 (severity at :128, claim at :133-136)
 
 Two distinct type names on one topic produce an ERROR whose root_cause states "at
@@ -627,14 +627,14 @@ least one pairing cannot match". With resolvable TypeObjects and the default
 type-name equality is *not* required; name equality is the fallback only when
 TypeObject info is unavailable. rti_doctor deliberately maximises TypeObject
 resolution (`request_types_filter = "*"`,
-[discovery.py:208-213](rti_doctor/discovery.py#L208-L213)), so the resolved case
+[discovery.py:208-213](../rti_doctor/discovery.py#L208-L213)), so the resolved case
 is the expected one.
 
 **Failure scenario.** Topic `T`: writer type `sensors::Sensor`, reader type
 `Sensor`, both TypeObjects resolved and assignable. The running system
 communicates. The report emits ERROR `type.name_conflict` (exit 1) *and*, from
 `check_assignability`
-([type_compat.py:199-213](rti_doctor/checks/type_compat.py#L199-L213)), OK
+([type_compat.py:199-213](../rti_doctor/checks/type_compat.py#L199-L213)), OK
 `type.assignability` — two contradictory conclusions in one report, with the
 weaker evidence winning the verdict. Secondary: with only writers on the topic
 and no readers, "at least one pairing cannot match" is vacuous — zero pairings —
@@ -646,15 +646,15 @@ or downgrade whenever `type.assignability` resolves True for the same pair.
 
 ### M8 — A truncated payload walk is reported as "fully deserialized" / verdict `FULL`
 
-**Confirmed.** Anchors: [typewalk.py:76-86](rti_doctor/typewalk.py#L76-L86)
+**Confirmed.** Anchors: [typewalk.py:76-86](../rti_doctor/typewalk.py#L76-L86)
 (`verdict` never references `self.truncated`),
-[probe_payload.py:376-386](rti_doctor/checks/probe_payload.py#L376-L386)
+[probe_payload.py:376-386](../rti_doctor/checks/probe_payload.py#L376-L386)
 (`payload.full` at `Severity.OK`),
-[findings.py:179-183](rti_doctor/findings.py#L179-L183)
+[findings.py:179-183](../rti_doctor/findings.py#L179-L183)
 
-Truncation is set at [typewalk.py:466-468](rti_doctor/typewalk.py#L466-L468)
+Truncation is set at [typewalk.py:466-468](../rti_doctor/typewalk.py#L466-L468)
 (collections beyond `MAX_ELEMENTS_PER_COLLECTION = 64`) and
-[typewalk.py:334-348](rti_doctor/typewalk.py#L334-L348) (`MAX_DEPTH`,
+[typewalk.py:334-348](../rti_doctor/typewalk.py#L334-L348) (`MAX_DEPTH`,
 `MAX_MEMBERS`) — in every case, members that were **never read**.
 
 To be fair to the current code, truncation *is* surfaced: it appears as a clause
@@ -674,8 +674,8 @@ truncated at N elements/depth" rather than `payload.full` at OK.
 
 ### M9 — `inspect_pcap` has no subprocess timeout and buffers every payload as hex in RAM
 
-**Confirmed.** Anchors: [wire.py:173-177](rti_doctor/wire.py#L173-L177),
-[wire.py:184](rti_doctor/wire.py#L184), [wire.py:49-53](rti_doctor/wire.py#L49-L53)
+**Confirmed.** Anchors: [wire.py:173-177](../rti_doctor/wire.py#L173-L177),
+[wire.py:184](../rti_doctor/wire.py#L184), [wire.py:49-53](../rti_doctor/wire.py#L49-L53)
 
 `-e rtps.issueData` and `-e rtps.reassembled.data` emit the **entire** serialized
 payload as colon-separated hex — roughly 3 bytes of text per payload byte — solely
@@ -686,7 +686,7 @@ second full copy.
 **Failure scenario.** A 200 MB pcapng of reassembled multi-megabyte samples (the
 suite has a `TestLargeData` case) builds a ~600 MB stdout string plus a ~600 MB
 list of lines. On a 1 GB container: `MemoryError` inside `finish()`, which is
-itself inside the `finally` at [__main__.py:281](rti_doctor/__main__.py#L281), so
+itself inside the `finally` at [__main__.py:281](../rti_doctor/__main__.py#L281), so
 it replaces whatever the diagnosis produced and no report is emitted. There is
 also no `timeout=`, so a pathological `--pcap` argument hangs the tool
 indefinitely with no output.
@@ -697,30 +697,30 @@ indefinitely with no output.
 
 ### M10 — Timeout/interval/domain arguments accept zero, negative and NaN
 
-**Confirmed.** Anchors: [__main__.py:54-66](rti_doctor/__main__.py#L54-L66),
-[__main__.py:76-77](rti_doctor/__main__.py#L76-L77),
-[__main__.py:43-45](rti_doctor/__main__.py#L43-L45)
+**Confirmed.** Anchors: [__main__.py:54-66](../rti_doctor/__main__.py#L54-L66),
+[__main__.py:76-77](../rti_doctor/__main__.py#L76-L77),
+[__main__.py:43-45](../rti_doctor/__main__.py#L43-L45)
 
 `--probe-timeout`, `--type-wait`, `--settle`, `--scan-timeout` and `--interval`
 are plain `type=float` with no validator; argparse accepts `-5` here because no
 option string looks like a negative number. `--settle` is the only one guarded
-([__main__.py:212](rti_doctor/__main__.py#L212), `max(0.0, seconds)`), which shows
+([__main__.py:212](../rti_doctor/__main__.py#L212), `max(0.0, seconds)`), which shows
 the intent.
 
 - `--probe-timeout -1`: `deadline = start + timeout` is in the past, the
   observation loop never executes, `samples_taken` stays 0, `data.silent` fires as
   ERROR, exit 1 — a fabricated fault report about a working peer.
-- `--type-wait -1`: [records.py:137](rti_doctor/records.py#L137) is true on first
+- `--type-wait -1`: [records.py:137](../rti_doctor/records.py#L137) is true on first
   evaluation, so every endpoint whose TypeObject is still in flight is immediately
   `TYPE_UNAVAILABLE` and reported as `type.no_type_info` ERROR.
-- `--interval 0`: [app.py:33](rti_doctor/app.py#L33) schedules an unthrottled
+- `--interval 0`: [app.py:33](../rti_doctor/app.py#L33) schedules an unthrottled
   refresh that re-enters DDS discovery every tick.
 - `--probe-timeout nan`: every `time.monotonic() < deadline` is `False` — same
   silent-probe outcome, no diagnostic.
 
 Separately, both interactive prompts reject a negative domain ID
-([__main__.py:121-123](rti_doctor/__main__.py#L121-L123),
-[__main__.py:172-174](rti_doctor/__main__.py#L172-L174)) but `resolve_domain_id`
+([__main__.py:121-123](../rti_doctor/__main__.py#L121-L123),
+[__main__.py:172-174](../rti_doctor/__main__.py#L172-L174)) but `resolve_domain_id`
 short-circuits on `--domain` with no validation. `rti_doctor -d -1 -t Foo` reaches
 `create_participant(-1, …)` in `build_session`, which runs *before* `main`'s
 `try/finally`, so the user gets a raw Connext traceback. `wire.capture_filter`
@@ -731,9 +731,9 @@ values; validate `--domain` in `parse_args` with the same rule as the prompts.
 
 ### M11 — `capture.start()` sits outside the `try/finally`; Ctrl-C in its startup window orphans tshark
 
-**Confirmed.** Anchors: [__main__.py:277](rti_doctor/__main__.py#L277) vs
-[__main__.py:279-282](rti_doctor/__main__.py#L279-L282),
-[wire.py:224](rti_doctor/wire.py#L224)
+**Confirmed.** Anchors: [__main__.py:277](../rti_doctor/__main__.py#L277) vs
+[__main__.py:279-282](../rti_doctor/__main__.py#L279-L282),
+[wire.py:224](../rti_doctor/wire.py#L224)
 
 `LiveCapture.start()` spawns tshark and then does an unconditional
 `time.sleep(1.0)` as its liveness check. A KeyboardInterrupt during that sleep is
@@ -743,7 +743,7 @@ interface; rti_doctor exits 130 and tshark keeps running detached, capturing int
 `test_output/rti_doctor_captures/*.pcapng` until the disk fills.
 
 Related, from the same call site: `finish()` — which performs a sleep of up to 4s
-([wire.py:236-238](rti_doctor/wire.py#L236-L238)) and a full `inspect_pcap()` —
+([wire.py:236-238](../rti_doctor/wire.py#L236-L238)) and a full `inspect_pcap()` —
 runs bare inside the `finally`, so an exception there replaces the original
 diagnosis exception. And any exception from `diagnose_endpoint` aborts
 `run_headless_topic` with a traceback and **no report at all** — which the prior
@@ -758,7 +758,7 @@ still rendered.
 ### M12 — SPDP2 detection substring-matches the string form of a bitmask, so it cannot fire
 
 **Confirmed (binding-dependent).** Anchor:
-[blind_spots.py:70-77](rti_doctor/checks/blind_spots.py#L70-L77)
+[blind_spots.py:70-77](../rti_doctor/checks/blind_spots.py#L70-L77)
 
 > **Correction (2026-08-05).** The original text of this finding claimed "the
 > constant is `SDP2`, and `"SPDP2" in "SDP2"` is False". That is **wrong**.
@@ -781,12 +781,12 @@ check is testing a rendering contract the binding never promises.
 **Failure scenario.** A Connext participant running SPDP2 against Fast DDS/Cyclone
 peers. `blind.spdp2` never fires, so the ERROR that would explain the empty table
 is absent; `blind.empty_domain`
-([blind_spots.py:289-309](rti_doctor/checks/blind_spots.py#L289-L309)) lists SPDP2
+([blind_spots.py:289-309](../rti_doctor/checks/blind_spots.py#L289-L309)) lists SPDP2
 nowhere in its cause list, and the `SUPPRESSION_RULES` entries keyed on
-`blind.spdp2` ([findings.py:78](rti_doctor/findings.py#L78),
-[findings.py:96](rti_doctor/findings.py#L96)) can never trigger. The user is sent
+`blind.spdp2` ([findings.py:78](../rti_doctor/findings.py#L78),
+[findings.py:96](../rti_doctor/findings.py#L96)) can never trigger. The user is sent
 to check firewalls and domain IDs for a configuration the tool was written to
-detect. [test_checks.py:33-36](test/test_checks.py#L33-L36) passes a plain Python
+detect. [test_checks.py:33-36](../test/test_checks.py#L33-L36) passes a plain Python
 string as the mask, so the fixture cannot catch it.
 
 **Fix.** Test the bit —
@@ -797,21 +797,21 @@ mask type.
 ### M13 — `check_no_multicast_locators` fires on every writer, from a field publications never carry
 
 **Confirmed (binding-dependent).** Anchor:
-[static_discovery.py:230-247](rti_doctor/checks/static_discovery.py#L230-L247);
-source at [discovery.py:288](rti_doctor/discovery.py#L288)
+[static_discovery.py:230-247](../rti_doctor/checks/static_discovery.py#L230-L247);
+source at [discovery.py:288](../rti_doctor/discovery.py#L288)
 
 `multicast_locators` exists only on `SubscriptionBuiltinTopicData`;
 `PublicationBuiltinTopicData` has only `unicast_locators`. So
 `compat.get(data, "multicast_locators", [])` returns the `[]` default for every
 writer — and the check only runs for writers
-([static_discovery.py:233](rti_doctor/checks/static_discovery.py#L233)).
+([static_discovery.py:233](../rti_doctor/checks/static_discovery.py#L233)).
 
 Every run, for every writer including one that genuinely advertises a multicast
 locator, reports `observed: "endpoint multicast_locators is empty"` and concludes
 "User data will be delivered over unicast to each matched reader." Only INFO, but
 it is a fabricated observation about the peer derived from a structurally
 unavailable field — the exact pattern
-[records.py:179-184](rti_doctor/records.py#L179-L184) warns against.
+[records.py:179-184](../rti_doctor/records.py#L179-L184) warns against.
 
 **Fix.** Read with `compat.MISSING` and stay silent when the field is unavailable
 for this endpoint kind; if the question matters for writers, derive it from the
@@ -819,9 +819,9 @@ participant's discovered locators.
 
 ### M14 — `check_window` and `check_fragmentation` convert weak evidence into WARN/ERROR verdicts
 
-Anchors: [probe_payload.py:191-219](rti_doctor/checks/probe_payload.py#L191-L219),
-[probe_payload.py:145](rti_doctor/checks/probe_payload.py#L145),
-[probe_payload.py:166-188](rti_doctor/checks/probe_payload.py#L166-L188)
+Anchors: [probe_payload.py:191-219](../rti_doctor/checks/probe_payload.py#L191-L219),
+[probe_payload.py:145](../rti_doctor/checks/probe_payload.py#L145),
+[probe_payload.py:166-188](../rti_doctor/checks/probe_payload.py#L166-L188)
 
 *`check_window`*: `out_of_range_rejected_sample_count` is cumulative, but
 `uncommitted_sample_count` is a point-in-time gauge of samples received and not
@@ -849,9 +849,9 @@ as a window-bounded WARN naming `probe.elapsed`.
 
 ### M15 — TUI probe/sweep use bare `asyncio.create_task`
 
-Anchors: [report_screen.py:74](rti_doctor/views/report_screen.py#L74),
-[report_screen.py:91-99](rti_doctor/views/report_screen.py#L91-L99),
-[app.py:41](rti_doctor/app.py#L41), [probe.py:231](rti_doctor/probe.py#L231)
+Anchors: [report_screen.py:74](../rti_doctor/views/report_screen.py#L74),
+[report_screen.py:91-99](../rti_doctor/views/report_screen.py#L91-L99),
+[app.py:41](../rti_doctor/app.py#L41), [probe.py:231](../rti_doctor/probe.py#L231)
 
 Three defects from one root cause (Textual's worker API is bypassed):
 
@@ -866,7 +866,7 @@ Three defects from one root cause (Textual's worker API is bypassed):
    ReportScreen opened while a sweep is probing that topic) both execute
    `dds.DynamicData.Topic(participant, endpoint.topic_name, endpoint.type)`. The
    second raises "topic already exists", is caught at
-   [probe.py:265](rti_doctor/probe.py#L265), and surfaces as ERROR
+   [probe.py:265](../rti_doctor/probe.py#L265), and surfaces as ERROR
    `probe.not_created` — "Could not create a reader for this endpoint" — for a
    healthy writer. The same false ERROR sticks permanently if a previous
    `topic.close()` failed, since `_close_all` swallows close errors at log level.
@@ -882,62 +882,62 @@ session-level lock.
 ## Low
 
 - **L1 — `find_writer()` is nondeterministic when a topic has more than one writer.**
-  [discovery.py:98-104](rti_doctor/discovery.py#L98-L104) does
+  [discovery.py:98-104](../rti_doctor/discovery.py#L98-L104) does
   `(resolved or candidates)[0]` over `dict.values()`, i.e. discovery-arrival order;
-  `Session.sweep` deliberately sorts ([engine.py:103](rti_doctor/engine.py#L103))
+  `Session.sweep` deliberately sorts ([engine.py:103](../rti_doctor/engine.py#L103))
   but this path does not. With an HA publisher pair, consecutive runs diagnose
   different writers, give different exit codes, and attribute wire evidence
   differently. The report never says which was chosen. *Fix:* sort by key, and name
   the selected writer's GUID in the report scope line when the topic has >1 writer.
 - **L2 — Presentation `coherent_access`/`ordered_access` collapse "unreadable" into
-  "not offered".** [qos_match.py:195-204](rti_doctor/checks/qos_match.py#L195-L204):
+  "not offered".** [qos_match.py:195-204](../rti_doctor/checks/qos_match.py#L195-L204):
   `compat.get(..., None)` yields `None` both when the writer genuinely offers
   `false` and when the policy is unreadable; an ERROR then claims the pair "will
   never communicate". *Fix:* use `compat.MISSING` and skip when either side is
   unreadable.
 - **L3 — Unreadable PARTITION is treated as the default partition.**
-  [qos_match.py:96-101](rti_doctor/checks/qos_match.py#L96-L101) returns `[]` for
+  [qos_match.py:96-101](../rti_doctor/checks/qos_match.py#L96-L101) returns `[]` for
   both "no names" and "unreadable", and `_partitions_overlap` substitutes `[""]`.
   An unreadable policy on one side plus a named partition on the other yields an
   ERROR from an absence of evidence. *Fix:* return `None` for unreadable and skip,
   matching `_ordered_rule`'s stance at
-  [qos_match.py:69](rti_doctor/checks/qos_match.py#L69).
+  [qos_match.py:69](../rti_doctor/checks/qos_match.py#L69).
 - **L4 — `repr.no_common` warns about a hypothetical reader the registry could have
-  checked.** [type_compat.py:307-324](rti_doctor/checks/type_compat.py#L307-L324)
+  checked.** [type_compat.py:307-324](../rti_doctor/checks/type_compat.py#L307-L324)
   derives the WARN from the writer's own advertisement alone, while the registry
   already holds the discovered readers. On a healthy all-XCDR2 system every writer
   collects this WARN. *Fix:* rename to `repr.xcdr2_only` at INFO, or consult
   `registry.endpoints_on_topic`.
 - **L5 — Unparseable endpoint identity silently degrades to interface-wide
-  evidence.** [wire.py:85-98](rti_doctor/wire.py#L85-L98) returns `None` when
+  evidence.** [wire.py:85-98](../rti_doctor/wire.py#L85-L98) returns `None` when
   `re.findall(r"\d+", …)` does not yield four values (reachable when
   `EndpointRecord.key` is `""` — see H4). `summarize()` then takes the permissive
   branch, and `_render_wire_appendix`
-  ([report.py:304-306](rti_doctor/report.py#L304-L306)) only prints the "Writer
+  ([report.py:304-306](../rti_doctor/report.py#L304-L306)) only prints the "Writer
   GUID prefix filter" line when the key is present — so nothing marks the output as
   unfiltered. *Fix:* return a structured error rather than falling through.
 - **L6 — A capture that never happened never affects the verdict or exit code.**
   `--capture-interface eth0` without tshark or `CAP_NET_RAW` produces
   `Result: unavailable: …` buried in Appendix C and exits **0**; no finding is
   generated from `wire_evidence`, so
-  [__main__.py:295-296](rti_doctor/__main__.py#L295-L296) cannot see it. A CI job
+  [__main__.py:295-296](../rti_doctor/__main__.py#L295-L296) cannot see it. A CI job
   that explicitly requested wire evidence goes green having collected none.
 - **L7 — `probe.attempted` means different things in text and JSON.**
-  [report.py:98-104](rti_doctor/report.py#L98-L104) rewrites
+  [report.py:98-104](../rti_doctor/report.py#L98-L104) rewrites
   `outcome.attempted = False` when `created` is false; `render_json`
-  ([report.py:380-381](rti_doctor/report.py#L380-L381)) emits the raw
+  ([report.py:380-381](../rti_doctor/report.py#L380-L381)) emits the raw
   `result.attempted`, which is `True` in that state.
 - **L8 — Records are mutated in place on Connext receive threads while the main/UI
   thread reads them.** The `DiscoveryRegistry` docstring
-  ([discovery.py:18-25](rti_doctor/discovery.py#L18-L25)) argues that snapshotting
+  ([discovery.py:18-25](../rti_doctor/discovery.py#L18-L25)) argues that snapshotting
   via `list()` makes a lock unnecessary — true for the *container*, not the
   *records*: the snapshot copies references and `_merge_endpoint`
-  ([discovery.py:144-166](rti_doctor/discovery.py#L144-L166)) then mutates the same
+  ([discovery.py:144-166](../rti_doctor/discovery.py#L144-L166)) then mutates the same
   `EndpointRecord` field-by-field. A PEER block can show `Type name` from a new
   sample beside `Representation` from the old. Also: `refresh_participants()` runs
-  synchronously on the Textual event loop ([app.py:35-38](rti_doctor/app.py#L35-L38)),
+  synchronously on the Textual event loop ([app.py:35-38](../rti_doctor/app.py#L35-L38)),
   stalling input on large domains; and the capture file is written relative to the
-  process CWD with default umask ([__main__.py:269-271](rti_doctor/__main__.py#L269-L271)),
+  process CWD with default umask ([__main__.py:269-271](../rti_doctor/__main__.py#L269-L271)),
   though it contains user payloads.
 
 ---
@@ -946,36 +946,36 @@ session-level lock.
 
 Recorded so a future review does not re-litigate these:
 
-- **Suppression and verdict integrity** ([findings.py:74-136](rti_doctor/findings.py#L74-L136)):
+- **Suppression and verdict integrity** ([findings.py:74-136](../rti_doctor/findings.py#L74-L136)):
   every rule traced. No suppressed finding can lower the reported worst severity or
   the exit code; every explainer is itself ERROR and unsuppressed. One dead entry:
-  [findings.py:91](rti_doctor/findings.py#L91) names `match.incompatible_qos` (the
+  [findings.py:91](../rti_doctor/findings.py#L91) names `match.incompatible_qos` (the
   probe-side id); the static-analysis id is `qos.rxo_mismatch` and is registered as
   an explainer for nothing — harmless today because the two paths do not co-occur,
   but it will silently fail to suppress if the rungs are ever merged.
 - **RxO direction and ordering** for RELIABILITY, DURABILITY, LIVELINESS kind,
   DESTINATION_ORDER, OWNERSHIP, DEADLINE, LATENCY_BUDGET and liveliness
-  `lease_duration` ([qos_match.py:19-22](rti_doctor/checks/qos_match.py#L19-L22),
-  [qos_match.py:134-193](rti_doctor/checks/qos_match.py#L134-L193)) are all correct,
+  `lease_duration` ([qos_match.py:19-22](../rti_doctor/checks/qos_match.py#L19-L22),
+  [qos_match.py:134-193](../rti_doctor/checks/qos_match.py#L134-L193)) are all correct,
   use the right attribute names, and correctly return "no verdict" when either side
   is unreadable. The infinity handling at
-  [qos_match.py:42-61](rti_doctor/checks/qos_match.py#L42-L61) gives the right
+  [qos_match.py:42-61](../rti_doctor/checks/qos_match.py#L42-L61) gives the right
   loosest-value semantics.
 - **No shell injection anywhere.** Every subprocess is a list-argv `Popen`/`run`
   with no `shell=True`; the interface name and BPF filter are separate argv
   elements and the filter is composed only from integers.
-- **Probe entity teardown** ([probe.py:228](rti_doctor/probe.py#L228),
-  [probe.py:268-270](rti_doctor/probe.py#L268-L270)): pre-bound to `None`, `finally`
+- **Probe entity teardown** ([probe.py:228](../rti_doctor/probe.py#L228),
+  [probe.py:268-270](../rti_doctor/probe.py#L268-L270)): pre-bound to `None`, `finally`
   always runs, closes reader → subscriber → topic, cannot raise.
 - **`create_participant` failure path** closes a partially built participant and
   restores the previous factory QoS in `finally` — the prior finding is genuinely
   fixed apart from the variable shadowing in M1.
 - **`records.representation_ids` / `representation_text`**
-  ([records.py:179-218](rti_doctor/records.py#L179-L218)) draw exactly the right
+  ([records.py:179-218](../rti_doctor/records.py#L179-L218)) draw exactly the right
   distinction between "empty sequence" and "unknown", and
   `type_compat.check_representation`'s `repr.not_advertised` branch is a model of
   the standard this review applies elsewhere.
-- **`_jsonable`** ([report.py:397-404](rti_doctor/report.py#L397-L404)) plus
+- **`_jsonable`** ([report.py:397-404](../rti_doctor/report.py#L397-L404)) plus
   `default=str` means no non-serializable object can crash `json.dumps`.
 - **`compat.py`**: `to_int`'s `EventCount`/`SequenceNumber` unwrapping, `call()` vs
   `get()` for DynamicType methods, and the `MISSING` vs `None` discipline are all
@@ -1001,12 +1001,12 @@ These are not stale copies of one original; each has drifted independently.
 
 | File:line | Base | Span | Effective range | Topic uniqueness |
 |---|---|---|---|---|
-| [test_live_integration.py:35](test/test_live_integration.py#L35) | 20 | 1..100 | 21–120 | fixed `"DoctorTopic"` |
-| [test_rxo_vendor_e2e.py:21](test/test_rxo_vendor_e2e.py#L21) | 30 | 1..100 | 31–130 | `RxOE2E_{domain}_{mode}` — **no uuid** |
-| [test_fault_vendor_e2e.py:28](test/test_fault_vendor_e2e.py#L28) | 40 | 1..80 | 41–120 | `uuid4().hex` |
-| [test_fastdds_extensibility_vendor_e2e.py:19](test/test_fastdds_extensibility_vendor_e2e.py#L19) | 80 | 1..70 | 81–150 | `uuid4().hex` |
-| [test_vendor_wire_e2e.py:29](test/test_vendor_wire_e2e.py#L29) | 120 | 1..100 | 121–220 | `{prefix}{domain}` |
-| [test_extensibility_vendor_e2e.py:16](test/test_extensibility_vendor_e2e.py#L16) | 140 | 1..80 | 141–220 | `DoctorExtensibility{domain}` — **no uuid** |
+| [test_live_integration.py:35](../test/test_live_integration.py#L35) | 20 | 1..100 | 21–120 | fixed `"DoctorTopic"` |
+| [test_rxo_vendor_e2e.py:21](../test/test_rxo_vendor_e2e.py#L21) | 30 | 1..100 | 31–130 | `RxOE2E_{domain}_{mode}` — **no uuid** |
+| [test_fault_vendor_e2e.py:28](../test/test_fault_vendor_e2e.py#L28) | 40 | 1..80 | 41–120 | `uuid4().hex` |
+| [test_fastdds_extensibility_vendor_e2e.py:19](../test/test_fastdds_extensibility_vendor_e2e.py#L19) | 80 | 1..70 | 81–150 | `uuid4().hex` |
+| [test_vendor_wire_e2e.py:29](../test/test_vendor_wire_e2e.py#L29) | 120 | 1..100 | 121–220 | `{prefix}{domain}` |
+| [test_extensibility_vendor_e2e.py:16](../test/test_extensibility_vendor_e2e.py#L16) | 140 | 1..80 | 141–220 | `DoctorExtensibility{domain}` — **no uuid** |
 
 The `DOMAIN_BASE` constants read as if deliberately partitioned per suite. They
 are not — `21–120`, `31–130` and `41–120` overlap almost totally. Combined with
@@ -1020,14 +1020,14 @@ The ranges are individually safe from the privileged-port wrap the prior review
 fixed (`7400 + 250·220 = 62400`) — that part is genuinely resolved.
 
 **Sleep-based vs readiness-based synchronization (Medium).**
-[__main__.py:243-251](rti_doctor/__main__.py#L243-L251) already contains exactly
+[__main__.py:243-251](../rti_doctor/__main__.py#L243-L251) already contains exactly
 the readiness loop these tests need, and
-[test_live_integration.py:73-83](test/test_live_integration.py#L73-L83) is a
+[test_live_integration.py:73-83](../test/test_live_integration.py#L73-L83) is a
 hand-copy of it. Four suites instead guess with a constant
-([test_fault_vendor_e2e.py:90](test/test_fault_vendor_e2e.py#L90),
-[test_rxo_vendor_e2e.py:67](test/test_rxo_vendor_e2e.py#L67),
-[test_extensibility_vendor_e2e.py:49](test/test_extensibility_vendor_e2e.py#L49),
-[test_fastdds_extensibility_vendor_e2e.py:68](test/test_fastdds_extensibility_vendor_e2e.py#L68)).
+([test_fault_vendor_e2e.py:90](../test/test_fault_vendor_e2e.py#L90),
+[test_rxo_vendor_e2e.py:67](../test/test_rxo_vendor_e2e.py#L67),
+[test_extensibility_vendor_e2e.py:49](../test/test_extensibility_vendor_e2e.py#L49),
+[test_fastdds_extensibility_vendor_e2e.py:68](../test/test_fastdds_extensibility_vendor_e2e.py#L68)).
 The comments admit it — "The existing RxO suite establishes this ordering" — that
 is inherited folklore, not a checked condition, and it is the stated root cause of
 the permanently-disabled Fast DDS class (S3).
@@ -1035,21 +1035,21 @@ the permanently-disabled Fast DDS class (S3).
 **Doctor invocation flags (Medium).** Only the wire suite retries exit code 2
 ("no writer found"), the canonical discovery race. The fault suite asserts
 `returncode == 0` or `== 1`; a race returns 2 and fails with only `doctor.stderr`.
-`--settle 1 --type-wait 3` ([test_fault_vendor_e2e.py:63-69](test/test_fault_vendor_e2e.py#L63-L69))
+`--settle 1 --type-wait 3` ([test_fault_vendor_e2e.py:63-69](../test/test_fault_vendor_e2e.py#L63-L69))
 is the tightest window in the repo, while the same file's Fast DDS variant 130
 lines later chose `--settle 4` with no explanation for the difference.
 
 **One concrete process leak (Medium).**
-[test_vendor_wire_e2e.py:57-62](test/test_vendor_wire_e2e.py#L57-L62):
+[test_vendor_wire_e2e.py:57-62](../test/test_vendor_wire_e2e.py#L57-L62):
 `setUpClass` starts `cls.reader` (a 45-second subscriber) inside
 `start_publisher()`, then raises `SkipTest` when the publisher died.
 `tearDownClass` is not invoked after a `setUpClass` skip, so the reader runs
 unreaped for 45s on the shared domain — exactly the cross-talk above.
 
 **`SCENARIOS` is declared three times, identically (Medium)** — in
-[rxo_connext_matrix.py:15-20](test/vendors/rxo_connext_matrix.py#L15-L20),
-[rxo_cyclone_matrix.py](test/vendors/rxo_cyclone_matrix.py), and
-[test_rxo_vendor_e2e.py:22-27](test/test_rxo_vendor_e2e.py#L22-L27). Adding a
+[rxo_connext_matrix.py:15-20](../test/vendors/rxo_connext_matrix.py#L15-L20),
+[rxo_cyclone_matrix.py](../test/vendors/rxo_cyclone_matrix.py), and
+[test_rxo_vendor_e2e.py:22-27](../test/test_rxo_vendor_e2e.py#L22-L27). Adding a
 scenario to the Connext matrix without updating the Cyclone one produces a
 `KeyError` inside `_assert_compatible_data_flow` rather than a clear
 "unsupported scenario" error. *Fix:* one `vendors/_scenarios.py` imported by all
@@ -1061,19 +1061,19 @@ wire suite's JSON parser (H9), and the extracted readiness wait.
 
 ### S2 — `wire.summarize`'s `writer_entity_id` filter is unreachable in production
 
-**Confirmed.** [wire.py:63](rti_doctor/wire.py#L63):
+**Confirmed.** [wire.py:63](../rti_doctor/wire.py#L63):
 `if writer_entity_id is not None and writer_guid_prefix is None:`. Both
-production call sites ([__main__.py:275-276](rti_doctor/__main__.py#L275-L276),
-[wire.py:251-253](rti_doctor/wire.py#L251-L253)) always supply both, so the
+production call sites ([__main__.py:275-276](../rti_doctor/__main__.py#L275-L276),
+[wire.py:251-253](../rti_doctor/wire.py#L251-L253)) always supply both, so the
 entity-id filter never applies. Meanwhile
-[test_wire.py:61](test/test_wire.py#L61) passes only the entity id — testing a
+[test_wire.py:61](../test/test_wire.py#L61) passes only the entity id — testing a
 configuration that never occurs. The test passes; the path it covers is
 unreachable from the CLI. *Fix:* apply both filters conjunctively, or delete the
 parameter, and retarget the test at the real call shape.
 
 ### S3 — Skip conditions that mean "never runs anywhere"
 
-- [test_fault_vendor_e2e.py:150-152](test/test_fault_vendor_e2e.py#L150-L152) —
+- [test_fault_vendor_e2e.py:150-152](../test/test_fault_vendor_e2e.py#L150-L152) —
   unconditional `@unittest.skip` on the entire `TestConnextFastDdsFaultControls`
   class. All four Connext↔Fast DDS fault tests are permanently dead. Two of them
   carry a second, redundant `@unittest.skip` — dead code inside dead code.
@@ -1090,13 +1090,13 @@ lines with no reachable coverage in a default environment.
 
 ### S4 — `typewalk.py` produces the headline verdict and has no deterministic test
 
-[typewalk.py:14](rti_doctor/typewalk.py#L14) imports `rti.connextdds` at module
+[typewalk.py:14](../rti_doctor/typewalk.py#L14) imports `rti.connextdds` at module
 scope, so nothing in its 579 lines can be tested without a licensed Connext
 install. `WalkReport.verdict` is what becomes `payload FULL` / `PARTIAL` /
 `FAILED` — the first line of every report — and `_enum_sanity`,
 `_collection_length`, `_member_present` and the truncation ceilings all decide
 whether an unread member counts as absent, truncated or failed. The only coverage
-is [test_live_integration.py:123-136](test/test_live_integration.py#L123-L136),
+is [test_live_integration.py:123-136](../test/test_live_integration.py#L123-L136),
 skipped whenever Connext is unavailable. *Fix:* the traversal needs `dds`, but the
 verdict arithmetic, `_short_repr`, `_enum_sanity` and the ceiling logic do not —
 move the import behind a function or split the pure logic into `typewalk_core`,
@@ -1105,70 +1105,70 @@ then unit-test the FULL/PARTIAL/FAILED/absent-only matrix with fake
 
 ### S5 — The exit-code contract is triplicated and untested
 
-[__main__.py:296](rti_doctor/__main__.py#L296),
-[__main__.py:328](rti_doctor/__main__.py#L328),
-[__main__.py:348-349](rti_doctor/__main__.py#L348-L349) implement the same policy
+[__main__.py:296](../rti_doctor/__main__.py#L296),
+[__main__.py:328](../rti_doctor/__main__.py#L328),
+[__main__.py:348-349](../rti_doctor/__main__.py#L348-L349) implement the same policy
 three times using **two different representations of severity** — the `Severity`
 enum in two places, a string comparison on `row["severity"]` in the third. A
 relabel of `Severity.ERROR.label` breaks the sweep path only, and no test would
 catch it. Every E2E suite depends on these numbers
-([test_fault_vendor_e2e.py:113,126](test/test_fault_vendor_e2e.py#L113)) but
+([test_fault_vendor_e2e.py:113,126](../test/test_fault_vendor_e2e.py#L113)) but
 nothing tests the mapping. *Fix:* `findings.exit_code(findings) -> int`, called
 from all three, unit-tested.
 
 ### S6 — Tests that assert less than their names claim
 
-- [test_vendor_wire_e2e.py:109](test/test_vendor_wire_e2e.py#L109) —
+- [test_vendor_wire_e2e.py:109](../test/test_vendor_wire_e2e.py#L109) —
   `test_discovers_vendor_and_identifies_wire_representation` never asserts a
   vendor; nothing in the body reads a vendor field. For `TestFastDDSWireE2E`,
   `EXPECTED_ENCAPSULATION` is left `None` (Cyclone sets it), so the encapsulation
   assertion is skipped and only a shape regex remains — the test passes if *any*
   RTPS user data was seen on the interface. With `FIXED_DOMAIN = 0` and
   `FIXED_TOPIC = "HelloWorldTopic"`
-  ([test_vendor_wire_e2e.py:157-158](test/test_vendor_wire_e2e.py#L157-L158)) —
+  ([test_vendor_wire_e2e.py:157-158](../test/test_vendor_wire_e2e.py#L157-L158)) —
   where every unrelated Fast DDS demo on the subnet publishes — it can pass
   against a neighbour's process.
-- [test_live_integration.py:157-165](test/test_live_integration.py#L157-L165) —
+- [test_live_integration.py:157-165](../test/test_live_integration.py#L157-L165) —
   `test_probe_closes_its_entities`: `before` is `None` unless the participant has
   `find_datareaders`, and the `if before is not None` guard then skips the
   assertion, so the test passes vacuously with no signal.
 - The extensibility matrices
-  ([test_extensibility_vendor_e2e.py:70-92](test/test_extensibility_vendor_e2e.py#L70-L92),
-  [test_fastdds_extensibility_vendor_e2e.py:94-104](test/test_fastdds_extensibility_vendor_e2e.py#L94-L104))
+  ([test_extensibility_vendor_e2e.py:70-92](../test/test_extensibility_vendor_e2e.py#L70-L92),
+  [test_fastdds_extensibility_vendor_e2e.py:94-104](../test/test_fastdds_extensibility_vendor_e2e.py#L94-L104))
   assert data flow for all four FINAL/APPENDABLE combinations. There is no
   negative case anywhere, and neither suite invokes Doctor — so `type_compat`'s
   compatible/incompatible conclusion has no E2E coverage at all.
 
 ### S7 — Malformed external input is unparsed and untested
 
-- [wire.py:31-46](rti_doctor/wire.py#L31-L46) `parse_tshark_fields` pads short
+- [wire.py:31-46](../rti_doctor/wire.py#L31-L46) `parse_tshark_fields` pads short
   lines to 8 fields but never truncates long ones. A tshark version emitting an
   extra column, or a field value containing a tab, shifts `fields[6]`/`fields[7]`
   and silently reports wrong byte counts — `_hex_bytes` will happily compute a
   byte count from a timestamp string. No test feeds it a malformed record.
-- [wire.py:119-152](rti_doctor/wire.py#L119-L152) `capture_filter` has two tested
+- [wire.py:119-152](../rti_doctor/wire.py#L119-L152) `capture_filter` has two tested
   branches; the bounds-guard failure and the terminal `return "udp"` fallback are
   untested — and that fallback re-introduces the interface-wide capture the prior
   review set out to remove.
 
 ### S8 — No test that the VENDOR XTypes mask was applied
 
-[__main__.py:355-361](rti_doctor/__main__.py#L355-L361) applies the compliance
+[__main__.py:355-361](../rti_doctor/__main__.py#L355-L361) applies the compliance
 mask before any DDS entity exists, and the comment there is explicit that failing
 to do so makes Doctor unable to decode a compliant peer. If it silently fails,
 the tool reports `type.no_type_info` against a healthy peer — a false ERROR from
 Doctor's own configuration. `build_session` records the outcome into report text
-only; nothing asserts it. [test_fault_vendor_e2e.py:275-279](test/test_fault_vendor_e2e.py#L275-L279)
+only; nothing asserts it. [test_fault_vendor_e2e.py:275-279](../test/test_fault_vendor_e2e.py#L275-L279)
 documents this exact false positive against Fast DDS as a reason two tests are
 disabled.
 
 ### S9 — Dead code and misplaced logic
 
 **Dead** (each name appears exactly once tree-wide — verified by grep):
-[engine.py:140](rti_doctor/engine.py#L140) `health_label()`,
-[checks/__init__.py:99-100](rti_doctor/checks/__init__.py#L99-L100) `all_checks()`,
-[compat.py:67](rti_doctor/compat.py#L67) `at_least()`,
-[records.py:231](rti_doctor/records.py#L231) `policy_name()`.
+[engine.py:140](../rti_doctor/engine.py#L140) `health_label()`,
+[checks/__init__.py:99-100](../rti_doctor/checks/__init__.py#L99-L100) `all_checks()`,
+[compat.py:67](../rti_doctor/compat.py#L67) `at_least()`,
+[records.py:231](../rti_doctor/records.py#L231) `policy_name()`.
 
 Not dead despite matching the same signature: `probe.py:98,102,106` are DDS
 listener callbacks invoked by the binding, and `browse.action_sweep` /
@@ -1176,14 +1176,14 @@ listener callbacks invoked by the binding, and `browse.action_sweep` /
 
 **Business logic in `__main__.py` that belongs in a module**, highest value first:
 
-1. The endpoint readiness loop ([__main__.py:243-251](rti_doctor/__main__.py#L243-L251))
+1. The endpoint readiness loop ([__main__.py:243-251](../rti_doctor/__main__.py#L243-L251))
    → `Session.wait_for_writer(topic, timeout)`. Extracting it makes it testable
    *and* gives the E2E suites the primitive they keep re-inventing (S1).
 2. Exit-code policy → `findings.py` (S5).
-3. Capture path construction ([__main__.py:268-277](rti_doctor/__main__.py#L268-L277))
+3. Capture path construction ([__main__.py:268-277](../rti_doctor/__main__.py#L268-L277))
    hardcodes the relative `test_output/rti_doctor_captures` → `wire.default_capture_path(domain_id)`,
    where it can be made CWD-independent (see L8).
-4. Sweep JSON payload ([__main__.py:307-320](rti_doctor/__main__.py#L307-L320)) —
+4. Sweep JSON payload ([__main__.py:307-320](../rti_doctor/__main__.py#L307-L320)) —
    `report.py` owns every other serializer, and this is consequently the one JSON
    shape with no coverage.
 5. `_settle` and `build_session` — pure session/participant lifecycle. Consolidating
@@ -1198,7 +1198,7 @@ name; `test_rxo_vendor_e2e.py:67` has a function-local `import time`; vendor-scr
 
 ### S10 — `run_checks` downgrades a crashed check to INFO
 
-[checks/__init__.py:44-64](rti_doctor/checks/__init__.py#L44-L64) converts any
+[checks/__init__.py:44-64](../rti_doctor/checks/__init__.py#L44-L64) converts any
 check exception into an `internal.check_failed` **INFO** finding. The design is
 right, but it means a crashing `check_rxo_pairs` silently downgrades a real
 incompatibility to a quiet note and `run_headless_topic` exits 0. No test asserts

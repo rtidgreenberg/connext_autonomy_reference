@@ -3,7 +3,7 @@
 ## Goal
 
 A standalone Python DDS interoperability diagnostic app. It listens to a domain
-the way [rti_spy](../rti_spy/rtispy.py) does — pick a domain, see every
+the way [rti_spy](../../rti_spy/rtispy.py) does — pick a domain, see every
 participant on it, including ones published by non-RTI open-source DDS
 implementations — and when you select a topic it answers three questions:
 
@@ -20,12 +20,12 @@ Eclipse Cyclone DDS, OpenDDS, or ADLINK/Vortex OpenSplice writers.
 ## Decisions
 
 - **Standalone app**, not a mode inside `rti_spy`. `rti_spy` stays a monitor and
-  is not modified. [rtispy.py](../rti_spy/rtispy.py) is already 1420 lines in one
+  is not modified. [rtispy.py](../../rti_spy/rtispy.py) is already 1420 lines in one
   module with `endpoints`/`participants` as globals; adding ~35 checks and a
   findings model to it would require a risky package split of a working tool for
   no benefit to either.
 - **Self-contained**, following the repo's existing precedent:
-  [rti_view](../rti_view/rti_view/) has its own `discovery.py` rather than
+  [rti_view](../../rti_view/rti_view/) has its own `discovery.py` rather than
   importing from `rti_spy`. `rti_doctor` reuses `rti_spy`'s *patterns* — copied
   and adapted with attribution — not its code.
 - **Textual TUI** with the same interaction model as `rti_spy` (highlight a row,
@@ -37,7 +37,7 @@ Eclipse Cyclone DDS, OpenDDS, or ADLINK/Vortex OpenSplice writers.
   OpenSplice are recognized by vendor ID and get advisory notes, but are not in
   the test matrix.
 - Target Connext 7.7.x, degrade gracefully on 7.3.x — feature-detect every status
-  and field via `getattr`, as [rtispy.py:60](../rti_spy/rtispy.py) already does
+  and field via `getattr`, as [rtispy.py:60](../../rti_spy/rtispy.py) already does
   for `request_types_filter`.
 
 ## The Visibility Ladder — the organizing principle
@@ -80,7 +80,7 @@ are required to be skipped — so that stays a packet-capture item, not a check.
 Because these failures are invisible, they need different treatment from the
 per-row checks: a **blind-spot audit** of our own configuration, plus a port of
 the passive domain-0 announcement scan at
-[rtispy.py:106](../rti_spy/rtispy.py) (`scan_active_domains`). That scan matters
+[rtispy.py:106](../../rti_spy/rtispy.py) (`scan_active_domains`). That scan matters
 more here than at startup: it can see a participant announcing from a *different*
 domain, turning "nothing is here" into "something is alive, but not on the domain
 you picked."
@@ -99,7 +99,7 @@ you picked."
   version of this.
 - `test/e2e_dynamic_publisher.py` — the separate-process publisher fixture the
   negative fixtures are variations on.
-- `run_rtispy.sh` structure and [scripts/python_env.sh](../../scripts/python_env.sh)
+- `run_rtispy.sh` structure and [scripts/python_env.sh](../../../scripts/python_env.sh)
   helpers for env bootstrap.
 
 ---
@@ -539,7 +539,7 @@ no-type topic produces three correct verdicts.
 ## Phase 8 — Negative Fixtures (RTI-only)
 
 Deliverables: separate-process publishers modeled on
-[rti_spy's e2e_dynamic_publisher.py](../rti_spy/test/e2e_dynamic_publisher.py):
+[rti_spy's e2e_dynamic_publisher.py](../../rti_spy/test/e2e_dynamic_publisher.py):
 
 - `fixture_healthy.py` — baseline, expect `FULL`
 - `fixture_qos_mismatch.py` — BEST_EFFORT writer against a stricter reader

@@ -14,8 +14,8 @@ between the two implementations.
 | Connext XTypes mask | `0x000001A9`, set and verified through the Python API before participant creation |
 | Test transport | Local standard RTPS/UDP discovery and user data |
 
-The source fixtures are [cyclone_publisher.py](test/vendors/cyclone_publisher.py)
-and [connext_cyclone_reader.py](test/vendors/connext_cyclone_reader.py).
+The source fixtures are [cyclone_publisher.py](../test/vendors/cyclone_publisher.py)
+and [connext_cyclone_reader.py](../test/vendors/connext_cyclone_reader.py).
 
 Reproducing any of this needs the `cyclonedds` package actually present, which
 is not automatic. It was installed by hand for the original 2026-08-03 work and
@@ -61,9 +61,10 @@ Connext reader records
 | Generated shared IDL: keyed appendable/XCDR2, Connext 7.3 default | `max_matched=1`, 293 writes | `matched=1`, `samples=1` | Delivered |
 
 The final unkeyed run used domain 199 and topic
-`FinalXcdr1NoKeySameTypeName`. Its endpoint evidence is retained in
-[Cyclone log](../../test_output/cyclone_unkeyed_final_xcdr1_same_name_publisher.log)
-and [Connext log](../../test_output/connext_unkeyed_final_xcdr1_same_name_reader.log).
+`FinalXcdr1NoKeySameTypeName`. The local run produced
+`cyclone_unkeyed_final_xcdr1_same_name_publisher.log` and
+`connext_unkeyed_final_xcdr1_same_name_reader.log`; these logs are not included
+in the repository.
 
 ## Conclusions From Local Evidence
 
@@ -96,7 +97,7 @@ wr type not delimited
 Cyclone resolved the Connext reader's Complete TypeIdentifier and found it equal
 to the writer's Complete TypeIdentifier at the enclosing type. It then rejected
 the nested member during assignability because the writer type was not delimited.
-The full evidence is [Cyclone finest trace](../../test_output/cyclone_final_xcdr1_trace.log).
+The excerpt above is from the local trace `cyclone_final_xcdr1_trace.log`.
 
 This invalidated the earlier assertion that the manual fixture already exercised
 a strict, cross-vendor `FINAL` control. Cyclone's `@final` annotation was then
