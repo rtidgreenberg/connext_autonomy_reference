@@ -30,9 +30,10 @@ Build and run C++ and Python examples that exchange data over RTI Connext DDS.
 - [I want to record DDS topics for debugging](services/README.md#i-want-to-record-a-selective-group-of-topics)
 - [I want to convert recorded data to JSON/CSV](services/README.md#i-want-to-convert-my-recorded-data-to-json-for-post-processing)
 - [I want to replay recorded data](services/README.md#i-want-to-replay-my-recorded-data)
-- [I want to record/replay as well as tag items of interest using a Python GUI tool](services/README.md#i-want-to-control-recording-and-replay-services-with-a-gui)
+- [I want to record DDS data, tag events, and replay recordings with a Python Recording Service GUI](services/rs_gui/README.md#start-the-gui)
 
 ### 🔧 Development Tools
+- [I want to inspect and debug a live DDS system and test interoperability with other DDS vendors using RTI Doctor's Python terminal UI](tools/rti_doctor/README.md#quick-start)
 - [I want to monitor DDS topics in real-time](tools/README.md)
 - [I want to generate plotter visuals that can dynamically subscribe to data](tools/README.md#rti_view)
 - [I want to use distributed logging](tools/README.md)
