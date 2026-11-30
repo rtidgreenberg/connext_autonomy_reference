@@ -15,9 +15,9 @@
 
 /*
  * Convenience header that includes all parameter setup components:
- *   - DDSParameterUtils:         Static utilities (make_parameter, load_from_yaml, etc.)
+ *   - DDSParameterUtils:         Namespace of helpers for generated types and YAML
  *   - DDSServerParameterSetup:   Parameter server with async handlers
- *   - DDSClientParameterSetup:   Parameter client with requesters
+ *   - DDSClientParameterSetup:   Parameter client using ordinary readers and writers
  */
 
 #include "DDSParameterUtils.hpp"

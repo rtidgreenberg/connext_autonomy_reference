@@ -158,3 +158,9 @@ set_target_properties(parameter_app PROPERTIES
     INSTALL_RPATH "${DDS_LIB_BUILD_DIR}"
     BUILD_WITH_INSTALL_RPATH TRUE
 )
+
+# Opt-in live regression; run from the repository root on a test DDS domain.
+add_executable(dds_utility_test EXCLUDE_FROM_ALL dds_utility_test.cxx)
+target_include_directories(dds_utility_test PRIVATE ${DDS_UTILS_DIR} ${DDS_CODEGEN_DIR} ${YAML_CPP_INCLUDE_DIRS})
+target_link_libraries(dds_utility_test PRIVATE dds_typesupport RTIConnextDDS::cpp2_api
+    RTIConnextDDS::distributed_logger_cpp2 RTIConnextDDS::metp ${YAML_CPP_LIBRARIES})

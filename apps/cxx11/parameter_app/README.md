@@ -39,11 +39,9 @@ struct SetParametersRequest {
 
 ### Keyed Topics for Instance Isolation
 
-All parameter types use `@key node_id` to create **DDS instances** per node:
-
-- Single `ParameterEvents` topic serves unlimited nodes (O(1) topic count)
-- Each `node_id` is a separate instance, not a separate topic
-- Adding nodes incurs zero discovery overhead
+On `ParameterEvents`, each `node_id` identifies a separate DDS instance on the
+same topic. Adding nodes keeps the topic count constant, but participants and
+endpoints still need to discover one another.
 
 ### Content Filtered Topics for Directed Configuration
 
@@ -59,21 +57,15 @@ _request_cft = ContentFilteredTopic<SetParametersRequest>(_topic, "robot1_CFT", 
 - Reduced network traffic (writer-side filtering when supported)
 - Multiple servers share one topic without cross-talk
 
-## Decoupled Startup: Transient Local Durability
+## What a late-joining client receives
 
-`ParameterQoS` uses **TRANSIENT_LOCAL** durability—late-joining applications receive the last published parameters automatically:
+**Events:** `ParameterEvents` uses transient-local durability and `KEEP_LAST(1)`.
+A matching reader can receive the latest change batch per node while its writer
+is alive. To obtain the full current state, list the parameter names and get their values.
 
-```
-Server publishes params → [time passes] → Client starts → Client receives params
-```
-
-**No synchronization required.** Configuration can be published before target applications start.
-
-| QoS Policy | Setting | Purpose |
-|------------|---------|---------|
-| Durability | TRANSIENT_LOCAL | Late joiners receive cached values |
-| Reliability | RELIABLE | Guaranteed delivery |
-| History | KEEP_LAST(1) | Only most recent state |
+**Requests and replies:** These topics use volatile durability. Start the server
+first and allow discovery before sending requests; requests sent before the
+server matches are not replayed to it later.
 
 ## Usage
 
@@ -94,7 +86,7 @@ Options:
 # Terminal 1: Start server
 ./run.sh --server --node-name robot1
 
-# Terminal 2: Start client (can start later—receives params via durability)
+# Terminal 2: Start the client to list, get, and set parameters on robot1
 ./run.sh --target robot1
 ```
 

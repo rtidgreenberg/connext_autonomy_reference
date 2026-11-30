@@ -63,7 +63,7 @@ void run_client(
 {
     auto& rti_logger = rti::config::Logger::instance();
     
-    // Create client - requesters created on-demand per target node
+    // One set of request and reply endpoints serves all target nodes.
     DDSClientParameterSetup client(
         participant_setup,
         [](const example_types::ParameterEvent& event) {

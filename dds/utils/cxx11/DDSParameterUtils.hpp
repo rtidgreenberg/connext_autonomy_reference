@@ -34,7 +34,8 @@
 namespace DDSParameterUtils {
 
     //--------------------------------------------------------------------------
-    // Parameter Factory Methods
+    // Parameter factories: setting a member selects that branch of the generated
+    // IDL union. Callers need not set the discriminator separately.
     //--------------------------------------------------------------------------
     
     inline example_types::Parameter make_parameter(const std::string& name, const std::string& value)

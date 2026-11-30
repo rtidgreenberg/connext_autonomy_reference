@@ -38,8 +38,9 @@ using namespace rti::all;
  * 
  * Parameter client using simple pub/sub:
  *   - Writers publish requests to any server (servers filter on node_id)
- *   - Readers receive responses and filter on request_id
+ *   - Readers match the reply's related sample identity to the original write
  *   - Single set of endpoints for all target nodes
+ *   - Each timeout bounds the reply wait after write, not queuing or writing.
  * 
  * Usage:
  *   DDSClientParameterSetup client(participant, event_callback);
@@ -93,12 +94,11 @@ public:
             request.parameters().push_back(p);
         }
 
-        // Send request
-        _set_request_writer->writer().write(request);
+        std::lock_guard<std::mutex> lock(_set_mutex);
+        auto identity = write_request(_set_request_writer->writer(), request);
         
-        // Wait for response with matching request_id
         return wait_for_response<example_types::SetParametersResponse>(
-            _set_response_reader->reader(), req_id, target_node, timeout);
+            _set_response_reader->reader(), identity, req_id, target_node, timeout);
     }
 
     example_types::SetParametersResponse set_parameters(
@@ -127,10 +127,11 @@ public:
             request.names().push_back(n);
         }
 
-        _get_request_writer->writer().write(request);
+        std::lock_guard<std::mutex> lock(_get_mutex);
+        auto identity = write_request(_get_request_writer->writer(), request);
         
         auto response = wait_for_response<example_types::GetParametersResponse>(
-            _get_response_reader->reader(), req_id, target_node, timeout);
+            _get_response_reader->reader(), identity, req_id, target_node, timeout);
         
         std::vector<example_types::Parameter> results;
         for (const auto& p : response.parameters()) {
@@ -167,10 +168,11 @@ public:
             request.prefixes().push_back(p);
         }
 
-        _list_request_writer->writer().write(request);
+        std::lock_guard<std::mutex> lock(_list_mutex);
+        auto identity = write_request(_list_request_writer->writer(), request);
         
         auto response = wait_for_response<example_types::ListParametersResponse>(
-            _list_response_reader->reader(), req_id, target_node, timeout);
+            _list_response_reader->reader(), identity, req_id, target_node, timeout);
         
         std::vector<std::string> results;
         for (const auto& n : response.names()) {
@@ -180,9 +182,24 @@ public:
     }
 
 private:
+    // take() removes replies from the reader. Allow only one waiter per reader
+    // so two calls on this client cannot consume each other's replies.
+    std::mutex _set_mutex, _get_mutex, _list_mutex;
+
+    template<typename T>
+    static rti::core::SampleIdentity write_request(dds::pub::DataWriter<T> writer, const T& request)
+    {
+        rti::pub::WriteParams params;
+        // Ask Connext to return the identity it assigns (writer GUID + sequence number).
+        params.replace_automatic_values(true);
+        writer->write(request, params);
+        return params.identity();
+    }
+
     template<typename ResponseType>
     ResponseType wait_for_response(
         dds::sub::DataReader<ResponseType> reader,
+        const rti::core::SampleIdentity& identity,
         uint64_t request_id,
         const std::string& target_node,
         const dds::core::Duration& timeout)
@@ -192,9 +209,12 @@ private:
             std::chrono::nanoseconds(timeout.nanosec());
         
         while (std::chrono::steady_clock::now() < deadline) {
+            // Multiple clients can use the same node name and request number.
+            // The DDS identity distinguishes their writes on the shared topic.
             auto samples = reader.take();
             for (const auto& sample : samples) {
                 if (sample.info().valid() && 
+                    sample.info()->related_original_publication_virtual_sample_identity() == identity &&
                     sample.data().request_id() == request_id &&
                     std::string(sample.data().node_id()) == target_node) {
                     return sample.data();

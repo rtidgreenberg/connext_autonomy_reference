@@ -477,9 +477,8 @@
 
       <!-- 
         USE CASE:
-        ROS2-style parameter management. DataWriter will keep in its queue the 
-        last value that was published for each sample instance. Late-joining 
-        DataReaders will get that value when they join the system. 
+        On ParameterEvents, a live writer retains the latest change batch per
+        node for compatible late joiners. This is not a full parameter snapshot.
         -->
 
       <!-- Having snippets here makes it easier to understand what QoS is applied -->
@@ -842,8 +841,11 @@
       <datawriter_qos topic_filter="Parameter*" base_name="ParameterQoS" />
       <datareader_qos topic_filter="Parameter*" base_name="ParameterQoS" />
 
-      <datawriter_qos topic_filter="SetParameters*" base_name="ParameterQoS" />
-      <datareader_qos topic_filter="SetParameters*" base_name="ParameterQoS" />
+      <!-- Requests and replies are transactions, not last-value state. -->
+      <datawriter_qos topic_filter="*ParametersRequest" base_name="BuiltinQosLib::Generic.StrictReliable" />
+      <datareader_qos topic_filter="*ParametersRequest" base_name="BuiltinQosLib::Generic.StrictReliable" />
+      <datawriter_qos topic_filter="*ParametersResponse" base_name="BuiltinQosLib::Generic.StrictReliable" />
+      <datareader_qos topic_filter="*ParametersResponse" base_name="BuiltinQosLib::Generic.StrictReliable" />
 
     </qos_profile>
   </qos_library>

@@ -72,17 +72,16 @@ public:
 
     ~DDSServerParameterSetup()
     {
-        // Detach read conditions from AsyncWaitSet
-        auto& aws = _participant_setup->async_waitset();
+        // Drain callbacks that capture this server before its readers and store go away.
         
         if (_set_read_condition != dds::core::null) {
-            aws.detach_condition(_set_read_condition);
+            _participant_setup->detach_and_wait(_set_read_condition);
         }
         if (_get_read_condition != dds::core::null) {
-            aws.detach_condition(_get_read_condition);
+            _participant_setup->detach_and_wait(_get_read_condition);
         }
         if (_list_read_condition != dds::core::null) {
-            aws.detach_condition(_list_read_condition);
+            _participant_setup->detach_and_wait(_list_read_condition);
         }
         
         std::cout << "[DDSServerParameterSetup] Destroyed: " << _node_name << std::endl;
@@ -94,6 +93,8 @@ public:
 
     void set_parameter(const example_types::Parameter& param)
     {
+        // Stage a change locally; set_parameters() publishes after staging the batch.
+        std::lock_guard<std::mutex> lock(_store_mutex);
         std::string name(param.name());
         bool is_new = (_parameters.find(name) == _parameters.end());
         _parameters[name] = param;
@@ -115,16 +116,19 @@ public:
 
     bool has_parameter(const std::string& name) const
     {
+        std::lock_guard<std::mutex> lock(_store_mutex);
         return _parameters.find(name) != _parameters.end();
     }
 
-    const example_types::Parameter& get_parameter(const std::string& name) const
+    example_types::Parameter get_parameter(const std::string& name) const
     {
+        std::lock_guard<std::mutex> lock(_store_mutex);
         return _parameters.at(name);
     }
 
     std::vector<example_types::Parameter> get_all_parameters() const
     {
+        std::lock_guard<std::mutex> lock(_store_mutex);
         std::vector<example_types::Parameter> result;
         for (const auto& kv : _parameters) {
             result.push_back(kv.second);
@@ -134,21 +138,28 @@ public:
 
     void delete_parameter(const std::string& name)
     {
-        auto it = _parameters.find(name);
-        if (it != _parameters.end()) {
-            _pending_deleted.push_back(it->second);
-            _parameters.erase(it);
+        {
+            std::lock_guard<std::mutex> lock(_store_mutex);
+            auto it = _parameters.find(name);
+            if (it != _parameters.end()) {
+                _pending_deleted.push_back(it->second);
+                _parameters.erase(it);
+            }
         }
         publish_event();
     }
 
-    size_t parameter_count() const { return _parameters.size(); }
+    size_t parameter_count() const {
+        std::lock_guard<std::mutex> lock(_store_mutex);
+        return _parameters.size();
+    }
 
     const std::string& node_name() const { return _node_name; }
 
     std::vector<std::string> list_parameter_names(const std::string& prefix = "", uint32_t depth = 0) const
     {
         std::vector<std::string> names;
+        std::lock_guard<std::mutex> lock(_store_mutex);
         for (const auto& kv : _parameters) {
             if (prefix.empty() || kv.first.find(prefix) == 0) {
                 if (depth > 0) {
@@ -167,32 +178,41 @@ public:
 
     void publish_event()
     {
-        if (_pending_new.empty() && _pending_changed.empty() && _pending_deleted.empty()) {
-            return;
+        // Only one publisher drains changes. A failed batch stays first in line.
+        std::lock_guard<std::mutex> publishing(_publish_mutex);
+        write_outstanding_event();  // Retry an earlier write before collecting newer changes.
+        {
+            std::lock_guard<std::mutex> lock(_store_mutex);
+            if (_pending_new.empty() && _pending_changed.empty() && _pending_deleted.empty()) {
+                return;
+            }
+            auto event = std::make_unique<example_types::ParameterEvent>();
+            event->node_id(_node_name);
+            event->timestamp_ns(DDSParameterUtils::current_timestamp_ns());
+            for (const auto& p : _pending_new) event->new_parameters().push_back(p);
+            for (const auto& p : _pending_changed) event->changed_parameters().push_back(p);
+            for (const auto& p : _pending_deleted) event->deleted_parameters().push_back(p);
+            _outstanding_event = std::move(event);
+            _pending_new.clear();
+            _pending_changed.clear();
+            _pending_deleted.clear();
         }
-
-        example_types::ParameterEvent event;
-        event.node_id(_node_name);
-        event.timestamp_ns(DDSParameterUtils::current_timestamp_ns());
-        
-        for (const auto& p : _pending_new) {
-            event.new_parameters().push_back(p);
-        }
-        for (const auto& p : _pending_changed) {
-            event.changed_parameters().push_back(p);
-        }
-        for (const auto& p : _pending_deleted) {
-            event.deleted_parameters().push_back(p);
-        }
-
-        _event_writer.write(event);
-        
-        _pending_new.clear();
-        _pending_changed.clear();
-        _pending_deleted.clear();
+        // A reliable write can block. Do not hold the parameter store lock across it.
+        write_outstanding_event();
     }
 
 private:
+    std::mutex _publish_mutex;
+    std::unique_ptr<example_types::ParameterEvent> _outstanding_event;
+
+    void write_outstanding_event()
+    {
+        if (_outstanding_event) {
+            _event_writer.write(*_outstanding_event);
+            _outstanding_event.reset();
+        }
+    }
+
     void setup_endpoints()
     {
         auto& participant = _participant_setup->participant();
@@ -227,6 +247,7 @@ private:
         //----------------------------------------------------------------------
         // Create Content Filtered Topics for requests (filter by node_id)
         //----------------------------------------------------------------------
+        // %0 is a filter parameter; the quotes make its value a DDS SQL string literal.
         std::vector<std::string> filter_params = { "'" + _node_name + "'" };
         dds::topic::Filter filter("node_id = %0", filter_params);
         
@@ -336,7 +357,7 @@ private:
                 response = default_set_handler(request);
             }
             
-            _set_response_writer.write(response);
+            write_reply(_set_response_writer, response, sample.info());
         }
     }
 
@@ -353,14 +374,16 @@ private:
             response.node_id(_node_name);
             response.request_id(request.request_id());
             
-            for (const auto& name : request.names()) {
-                std::string param_name(name);
-                if (has_parameter(param_name)) {
-                    response.parameters().push_back(get_parameter(param_name));
+            {
+                std::lock_guard<std::mutex> lock(_store_mutex);
+                for (const auto& name : request.names()) {
+                    auto item = _parameters.find(std::string(name));
+                    if (item != _parameters.end())
+                        response.parameters().push_back(item->second);
                 }
             }
             
-            _get_response_writer.write(response);
+            write_reply(_get_response_writer, response, sample.info());
         }
     }
 
@@ -391,7 +414,7 @@ private:
                 }
             }
             
-            _list_response_writer.write(response);
+            write_reply(_list_response_writer, response, sample.info());
         }
     }
 
@@ -416,6 +439,17 @@ private:
     }
 
 private:
+    template<typename T>
+    static void write_reply(dds::pub::DataWriter<T>& writer, const T& response,
+                            const dds::sub::SampleInfo& info)
+    {
+        rti::pub::WriteParams params;
+        // Echo the request's DDS identity in reply metadata, not in the IDL payload.
+        params.related_sample_identity(info->original_publication_virtual_sample_identity());
+        writer->write(response, params);
+    }
+
+    mutable std::mutex _store_mutex;
     std::shared_ptr<DDSParticipantSetup> _participant_setup;
     std::string _node_name;
     std::string _qos_profile;
