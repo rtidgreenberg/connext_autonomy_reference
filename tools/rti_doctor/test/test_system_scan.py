@@ -11,6 +11,7 @@
 
 import os
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -20,6 +21,16 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from rti_doctor import discovery, engine, findings as f, records  # noqa: E402
 from rti_doctor import report, system_scan, topology  # noqa: E402
+
+
+class TestSavingReports(unittest.TestCase):
+  def test_same_second_saves_preserve_both_snapshots(self):
+    with tempfile.TemporaryDirectory() as directory:
+      name = os.path.join(directory, report.system_filename(1, timestamp=123))
+      first = report.save_new_report(name, "before")
+      second = report.save_new_report(name, "after")
+      self.assertEqual(first.read_text(), "before")
+      self.assertEqual(second.read_text(), "after")
 
 
 class Policy:

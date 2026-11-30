@@ -1196,10 +1196,10 @@ class ReportScreen(Screen):
       return
     scope = (self.endpoint.topic_name if self.endpoint is not None
              else getattr(self.participant, "name", "participant"))
-    path = os.path.abspath(report_mod.default_filename(self.session.domain_id, scope))
     try:
-      with open(path, "w", encoding="utf-8") as handle:
-        handle.write(report_mod.render_text(self.data))
+      path = report_mod.save_new_report(
+          report_mod.default_filename(self.session.domain_id, scope),
+          report_mod.render_text(self.data))
       # Appendix C names the capture this report was written from, so saving
       # the report is what keeps that file past exit (CAP-1). A citation
       # pointing at a swept file would be worse than no citation.

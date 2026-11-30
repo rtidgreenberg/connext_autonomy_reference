@@ -11,7 +11,6 @@
 
 import asyncio
 import logging
-import os
 import time
 
 from rich.markup import escape
@@ -164,6 +163,18 @@ async def _scan(screen, max_age=0.0, previous=None):
   return snapshot
 
 
+def _save_system_report(session, snapshot, status):
+  try:
+    path = report.save_new_report(
+        report.system_filename(session.domain_id),
+        report.render_system_text(snapshot, session.domain_id,
+                                  type_lookup_settings=session.type_lookup_settings))
+  except OSError as exc:
+    status.update(f"Could not save report: {exc}")
+  else:
+    status.update(f"Saved system report to {path}")
+
+
 class SystemOverviewScreen(Screen):
   """The initial routing screen for findings-first and topology-first workflows."""
 
@@ -262,12 +273,7 @@ class SystemOverviewScreen(Screen):
     snapshot = self.snapshot
     if snapshot is None:
       return
-    path = os.path.abspath(report.system_filename(self.session.domain_id))
-    with open(path, "w", encoding="utf-8") as handle:
-      handle.write(report.render_system_text(
-          snapshot, self.session.domain_id,
-          type_lookup_settings=self.session.type_lookup_settings))
-    self.status.update(f"Saved system report to {path}")
+    _save_system_report(self.session, snapshot, self.status)
 
   def action_quit_app(self):
     self.app.exit()
@@ -458,12 +464,7 @@ class IssueListScreen(Screen):
   def action_save(self):
     if self.snapshot is None:
       return
-    path = os.path.abspath(report.system_filename(self.session.domain_id))
-    with open(path, "w", encoding="utf-8") as handle:
-      handle.write(report.render_system_text(
-          self.snapshot, self.session.domain_id,
-          type_lookup_settings=self.session.type_lookup_settings))
-    self.status.update(f"Saved system report to {path}")
+    _save_system_report(self.session, self.snapshot, self.status)
 
   def action_open_report(self):
     _open_issue_report(self, self.session, self._selected_issue())
@@ -566,12 +567,7 @@ class IssueDetailScreen(Screen):
     _open_issue_report(self, self.session, self.issue)
 
   def action_save(self):
-    path = os.path.abspath(report.system_filename(self.session.domain_id))
-    with open(path, "w", encoding="utf-8") as handle:
-      handle.write(report.render_system_text(
-          self.snapshot, self.session.domain_id,
-          type_lookup_settings=self.session.type_lookup_settings))
-    self.status.update(f"Saved system report to {path}")
+    _save_system_report(self.session, self.snapshot, self.status)
 
   def action_back(self):
     self.app.pop_screen()

@@ -28,6 +28,8 @@ Its rules:
 """
 
 import time
+from itertools import count
+from pathlib import Path
 
 from . import (compat, findings as f, livedata, probe as probe_mod, records,
                typewalk,
@@ -257,6 +259,20 @@ def _labelled_observation(label, text, indent=15):
     return []
   prefix = f"  {label}".ljust(indent)
   return [prefix + body[0][indent:]] + body[1:]
+
+
+def save_new_report(filename, text):
+  """Save a rendered TUI report without replacing a previous snapshot."""
+  base = Path(filename).absolute()
+  for index in count():
+    path = base if index == 0 else base.with_name(f"{base.stem}_{index}{base.suffix}")
+    try:
+      handle = path.open("x", encoding="utf-8")
+    except FileExistsError:
+      continue
+    with handle:
+      handle.write(text)
+    return path
 
 
 def default_filename(domain_id, scope, timestamp=None):
