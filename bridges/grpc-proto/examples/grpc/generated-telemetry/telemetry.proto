@@ -1,0 +1,12 @@
+syntax = "proto3";
+package plant;
+
+import "common.proto";
+import "google/protobuf/empty.proto";
+
+service Telemetry {
+  rpc Echo(EchoRequest) returns (EchoResponse);
+  rpc Upload(stream Measurement) returns (google.protobuf.Empty);
+  rpc Watch(Selection) returns (stream Measurement);
+  rpc Exchange(stream Measurement) returns (stream Measurement);
+}

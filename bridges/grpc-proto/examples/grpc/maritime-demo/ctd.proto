@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package maritime;
+
+import "google/protobuf/empty.proto";
+
+// One sample from a conductivity-temperature-depth (CTD) instrument.
+message CtdReading {
+  string sensor_id = 1;
+  double conductivity_s_per_m = 2;
+  double temperature_c = 3;
+  double depth_m = 4;  // Positive down from the sea surface.
+  bytes raw_scan = 5;  // Original instrument payload, when available.
+}
+
+message SensorSelection {
+  string sensor_id = 1;
+}
+
+service CtdTelemetry {
+  rpc EchoReading(CtdReading) returns (CtdReading);
+  // Success confirms DDS writes and applicable acknowledgments, not application processing.
+  rpc UploadReadings(stream CtdReading) returns (google.protobuf.Empty);
+  rpc WatchReadings(SensorSelection) returns (stream CtdReading);
+  // The first reading selects a sensor; later readings can change it. After
+  // finishing writes, the client can still receive updates until it cancels.
+  rpc ExchangeReadings(stream CtdReading) returns (stream CtdReading);
+}
