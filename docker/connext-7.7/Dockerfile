@@ -66,3 +66,12 @@ RUN python3 -m venv /opt/connext-venv \
 WORKDIR /workspace
 
 CMD ["bash"]
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libgrpc++-dev libprotobuf-dev protobuf-compiler protobuf-compiler-grpc \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY bridges/grpc-proto/pyproject.toml /opt/grpc-bridge/
+COPY bridges/grpc-proto/grpc_gateway /opt/grpc-bridge/grpc_gateway/
+RUN /opt/connext-venv/bin/python -m pip install --no-cache-dir '/opt/grpc-bridge[interactive]'
+ENV PATH=/opt/connext-venv/bin:${PATH}
