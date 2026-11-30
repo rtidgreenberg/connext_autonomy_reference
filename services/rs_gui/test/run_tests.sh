@@ -12,6 +12,7 @@ python_env_init "rs_gui tests" "$REPO_ROOT"
 python_env_resolve_nddshome
 python_env_ensure_venv
 python_env_activate_venv
+python_env_sync_rti_connext
 
 VENV_PYTHON="$PYTHON_ENV_VENV_PYTHON" "$APP_DIR/setup.sh" --skip-python-deps
 
